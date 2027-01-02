@@ -1,0 +1,7 @@
+# ticket 575 fail-first (unit) on main 1742c87ad's src
+     × a stream lost, then a list that answers: still lost, with the stream's reason 7ms
+     × a lost stream whose next try delivers an event reads connected 1ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: the list answered (at) but the stream is not heard: expected [ 'connected', null, 9000 ] to deeply equal [ 'lost', …(2) ]
+AssertionError: expected 'connected' to equal 'lost'
+      Tests  2 failed | 3 passed (5)

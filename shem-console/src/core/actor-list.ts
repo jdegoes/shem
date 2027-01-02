@@ -23,7 +23,7 @@
  */
 import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
-import { ShemClient } from "./client.ts"
+import { followed, following, RefreshStreams, ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { costOf, traitsOf } from "./cost.ts"
 import { countsFollower } from "./counts-follow.ts"
@@ -52,6 +52,9 @@ export type Unread = typeof Unread.Type
 
 export const ActorListMessage = UiSchema.TaggedEnum({
   RequestedLoad: {},
+  /** R: the user's refresh, which reads the list as `RequestedLoad` does and asks a spent events stream again
+   *  (ticket 575). A write's invalidation reads again without it. */
+  RequestedRefresh: {},
   LoadedActors: { rows: Schema.Array(ActorRow), more: Schema.optional(Schema.Boolean), unread: Schema.optional(Unread) },
   FailedLoad: { message: Schema.String },
   ArrivedActors: { rows: Schema.Array(ActorRow) },
@@ -293,9 +296,13 @@ export const focused = (model: ActorListModel): ActorRow | undefined => {
  *  cheap, a create has the counts read again, so the sidebar's follow the stream the list reads, no second one. */
 export const arrivals = (provider: Provider) => Stream.unwrap(Effect.gen(function*() {
   const counted = yield* countsFollower(provider)
-  return (yield* ShemClient).events({}).pipe(Stream.groupedWithin(256, "50 millis"), Stream.tap(counted))
+  return following({}, (events) => events.pipe(Stream.groupedWithin(256, "50 millis"), Stream.tap(counted)))
 })).pipe(
-  Stream.map((events) => events.filter((e) => e.wire === "init").map((e): ActorRow => ({ type: e.actor, key: e.key, active: e.at }))),
+  // (a lost stream says nothing more here: the list keeps what it has, and the tail says the stream was lost)
+  Stream.map(followed({
+    Heard: (events) => events.filter((e) => e.wire === "init").map((e): ActorRow => ({ type: e.actor, key: e.key, active: e.at })),
+    Lost: (): ReadonlyArray<ActorRow> => []
+  })),
   Stream.filter((rows) => rows.length > 0),
   Stream.map((rows) => ActorListMessage.ArrivedActors({ rows })),
   // (a lost stream says nothing more here: the list keeps what it has, and the tail says the stream was lost)
@@ -477,6 +484,7 @@ export const reduce = (model: ActorListModel, message: ActorListMessage): ActorL
     case "FailedCopy":
       return { ...m, note: copy.views.copyFailed(message.message) }
     case "RequestedLoad":
+    case "RequestedRefresh":
     case "RequestedOpen":
     case "RequestedCopyLink":
       return m
@@ -527,6 +535,9 @@ export const ActorListLogic = Component.define(ActorListDef).logic({
       case "RequestedLoad":
         // (R reads by hand: where the list asks first, R is the answer)
         return $.set({ ...next, gate: "open" }).run(LoadActors.make({ limit: next.limit }))
+      case "RequestedRefresh":
+        // (and a spent events stream is asked again: ticket 575)
+        return $.set({ ...next, gate: "open" }).run(LoadActors.make({ limit: next.limit })).run(RefreshStreams.make())
       case "AcceptedCost":
         return $.set(next).run(LoadActors.make({ limit: next.limit }))
       case "RequestedMore":

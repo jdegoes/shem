@@ -18,7 +18,7 @@ import { Clock, Effect, Schedule, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import { Component, Subscription, UiSchema } from "effect/ui"
 import { measured } from "./actor-list.ts"
-import { ShemClient } from "./client.ts"
+import { followed, following, ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { pollsForEvents, traitsOf } from "./cost.ts"
 import { type ActorId, ShemEvent, type ShemError } from "./domain.ts"
@@ -264,9 +264,13 @@ export const follow = (provider: Provider, budget: Budget = BUDGET): Stream.Stre
     // (ticket 432, decision 1136: an actor created, an `init` wire, has the counts read again, at most once in 2 s,
     //  where the provider's listing is cheap; so the sidebar's counts follow this stream while Events is live)
     const counted = yield* countsFollower(provider)
-    return (yield* ShemClient).events({}).pipe(Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`), Stream.tap(counted))
+    return following({}, (events) => events.pipe(Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`), Stream.tap(counted)))
   })).pipe(
-    Stream.map((events): EventsMessage => EventsMessage.ReceivedEvents({ events })),
+    // (a lost stream is said, and the stream parked until a refresh asks it again: ticket 575)
+    Stream.map(followed({
+      Heard: (events): EventsMessage => EventsMessage.ReceivedEvents({ events }),
+      Lost: (message): EventsMessage => EventsMessage.LostStream({ message })
+    })),
     Stream.catch((e: ShemError) => e.kind === "unsupported" || e.kind === "not-found" ? fallback(e) : Stream.make(EventsMessage.LostStream({ message: e.message })))
   )
 }

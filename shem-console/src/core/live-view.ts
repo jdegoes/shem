@@ -8,6 +8,7 @@
 import { Schema, Stream } from "effect"
 import { Component, Query, Subscription, UiSchema } from "effect/ui"
 import { InspectActor } from "./actor-detail.ts"
+import { RefreshStreams } from "./client.ts"
 import { copy } from "./copy.ts"
 import { Write } from "./dialogs.ts"
 import { ActorCounts } from "./frame.ts"
@@ -87,7 +88,9 @@ export const LiveViewLogic = Component.define({
   init: () => init(),
   update: ($, message) => {
     const next = reduce($.model, message)
-    return message._tag === "RequestedWrite" ? $.set(next).run(LiveWrite.make({ write: message.write })) : next
+    // (R reads again by hand, and asks a spent events stream again: ticket 575)
+    return message._tag === "RequestedWrite" ? $.set(next).run(LiveWrite.make({ write: message.write }))
+      : message._tag === "RequestedRefresh" ? $.set(next).run(RefreshStreams.make()) : next
   },
   subscriptions: ({ props }) => {
     const actor = { type: props.type, key: props.key }

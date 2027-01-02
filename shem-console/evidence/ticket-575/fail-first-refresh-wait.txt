@@ -1,0 +1,9 @@
+# the refresh cases on the WIP commit 'park a spent stream for the user's refresh' (a refresh wakes only parked streams, and does not wait): git checkout HEAD -- src
+     × wakes a stream waiting after a cut, and is complete only once Shem has answered its ask, not once it was sent 128ms
+     × completes at the bound (REFRESH_MS, undefined ms) when Shem never answers, and leaves the stream as it is 3ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: the wait (30 s) was ended: the stream asked again: expected 1 to equal 2
+TestTimeoutError: Test timed out in NaNms.
+TypeError: Invalid state: Controller is already closed
+Serialized Error: { code: 'ERR_INVALID_STATE' }
+      Tests  2 failed | 5 passed (7)

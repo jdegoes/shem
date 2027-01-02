@@ -6,7 +6,7 @@
  */
 import { Effect, Schema, Stream } from "effect"
 import { Component, Subscription, UiSchema } from "effect/ui"
-import { ShemClient } from "./client.ts"
+import { followed, following, ShemClient } from "./client.ts"
 import { EventScope, ShemEvent } from "./domain.ts"
 import { Shown, telling } from "./hints.ts"
 
@@ -86,11 +86,14 @@ export const reduce = (model: EventTailModel, message: EventTailMessage): EventT
   }
 }
 
-/** The events of `scope`, a batch per message; a lost stream is one `LostStream`, and the Subscription ends. */
+/** The events of `scope`, a batch per message; a lost stream is one `LostStream`, and the stream is parked until a
+ *  refresh asks it again (`following`, ticket 575): its next events clear the note. */
 export const batches = (scope: EventScope) =>
-  Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events(scope) })).pipe(
-    Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`),
-    Stream.map((events) => EventTailMessage.ReceivedEvents({ events })),
+  following(scope, (events) => events.pipe(Stream.groupedWithin(BATCH_MAX, `${BATCH_MS} millis`))).pipe(
+    Stream.map(followed<ReadonlyArray<ShemEvent>, ReturnType<typeof EventTailMessage.ReceivedEvents> | ReturnType<typeof EventTailMessage.LostStream>>({
+      Heard: (events) => EventTailMessage.ReceivedEvents({ events }),
+      Lost: (message) => EventTailMessage.LostStream({ message })
+    })),
     Stream.catch((e) => Stream.make(EventTailMessage.LostStream({ message: e.message })))
   )
 

@@ -3560,8 +3560,15 @@ shem skill --path                              # the skill for coding agents' fo
   each answered try starting the waits over; so is one answered with a
   5xx other than 501, a proxy's 502 or a server's 503 (ticket 574),
   whose words `lost` then gives. A 501 (not served) or a 4xx is an
-  answer, as on every other request. `?events` keeps no history,
-  so once the stream is heard again the state reads `● connected · not
+  answer, as on every other request. The state is the stream's own
+  (ticket 575): while the stream is being asked again or is lost,
+  other reads that answer don't change it, until the stream is heard.
+  After a try that got no answer at all, another read answering ends
+  that wait early, as the same try, and a refresh (R) ends any wait.
+  After the last try the stream is parked, not ended: a refresh (R, in
+  both hosts) asks it once more, and once heard the gap is named.
+  `?events` keeps no history, so once the stream is heard again the
+  state reads `● connected · not
   shown 10:02:01–10:02:09 UTC` (from the loss to the answer; the web
   chip's title says it in full): the wires delivered in between are not
   shown.

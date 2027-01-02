@@ -20,7 +20,7 @@
  */
 import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Query, Subscription, UiSchema } from "effect/ui"
-import { ShemClient } from "./client.ts"
+import { followed, following, RefreshStreams, ShemClient } from "./client.ts"
 import { commandLine } from "./commands.ts"
 import { ActorDetail, ShemError } from "./domain.ts"
 import { actorKey, invalidations, Provider } from "./live.ts"
@@ -174,10 +174,12 @@ export const reduce = (model: ActorDetailModel, message: ActorDetailMessage, ope
 
 /** This actor's `end` wires: each one a turn it finished, so its state may have changed. */
 export const turnsOf = (type: string, key: string) =>
-  Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({ actor: type, key }) })).pipe(
+  following({ actor: type, key }, (events) => events.pipe(
     Stream.filter((e) => e.wire === "end" && e.actor === type && e.key === key),
     Stream.debounce(Duration.millis(100)),
-    Stream.map(() => ActorDetailMessage.EndedTurn()),
+    Stream.map(() => ActorDetailMessage.EndedTurn()))).pipe(
+    // (a lost stream says nothing here: the detail keeps what it read, and a refresh reads it again)
+    Stream.flatMap(followed({ Heard: (m) => Stream.succeed(m), Lost: () => Stream.empty })),
     Stream.catch(() => Stream.empty)
   )
 
@@ -264,6 +266,9 @@ export const ActorDetailLogic = Component.define({
       case "RequestedCopy":
         return $.set(next).run(Command.map(CopyText.make({ text: inspectCommand($.props.type, $.props.key, $.props.url) }), (r) =>
           r._tag === "Copied" ? ActorDetailMessage.Copied() : ActorDetailMessage.FailedCopy({ message: r.message })))
+      case "RequestedRefresh":
+        // (R reads the actor again, and asks a spent events stream again: ticket 575)
+        return $.set(next).run(RefreshStreams.make())
       default:
         return next
     }

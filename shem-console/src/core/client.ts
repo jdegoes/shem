@@ -13,6 +13,7 @@
  */
 import { Context, Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
+import { Command } from "effect/ui"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
 import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, MethodList, Permissions, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
@@ -51,8 +52,16 @@ export interface ShemClientShape {
    *  501 with `instead` from a router that does not host it. A Shem that does not serve the route answers its listing
    *  instead, which fails `bad-answer`. */
   readonly permissions: (type: string) => Effect.Effect<Permissions, ShemError>
-  /** The wires delivered from now on, in order; ends when the connection does. */
-  readonly events: (scope: EventScope) => Stream.Stream<ShemEvent, ShemError>
+  /** The wires delivered from now on, in order; ends when the connection does. `since`, the time a spent stream of
+   *  `scope` was lost (`following`, ticket 575): this try is its one ask, and once answered the gap from then is
+   *  named (`resumed`), as for a stream heard again. */
+  readonly events: (scope: EventScope, since?: number) => Stream.Stream<ShemEvent, ShemError>
+  /** What wakes a spent stream parked by `following` (ticket 575): `wakes(now)` has `now` called at the next wake,
+   *  and returns what forgets it. Absent: nothing wakes it. A refresh is a wake (`refresh`); 599's cadence is to be
+   *  one too. */
+  readonly wakes?: ((now: () => void) => () => void) | undefined
+  /** The user's refresh (R, the page's refresh): each spent stream parked by `following` is asked again, once. */
+  readonly refresh?: (() => Effect.Effect<void>) | undefined
   /** A new actor of `type`, made with `argument` (its constructor's): its key. */
   readonly create: (type: string, argument: Schema.Json) => Effect.Effect<Created, ShemError>
   /** A method called, waited for: its result as JSON (an error or a defect fails, its message Shem's). */
@@ -94,6 +103,12 @@ export interface HttpOptions {
    *  since a quiet application's stream sends nothing for as long as it is quiet (ticket 559). Others keep the
    *  runtime's defaults. */
   readonly streamInit?: Readonly<Record<string, unknown>> | undefined
+  /** While an events stream waits to be asked again, `wake` is given what ends that wait early, so the stream is
+   *  asked at once (ticket 575): the user's refresh, always; another read answering (Shem is back) only when `byReads`,
+   *  after a try Shem did not answer at all (after a 5xx or a stream cut Shem answered: a read answering is no news).
+   *  It returns what forgets it, once the wait is over. A wake is the wait's try: the tries and their waits go on as
+   *  counted, and a wait ends early once. */
+  readonly wake?: ((now: () => void, byReads: boolean) => () => void) | undefined
 }
 
 /** From when to when an events stream's wires are not shown: it ended, and was heard again (ms since the epoch). */
@@ -101,6 +116,9 @@ export interface Gap { readonly from: number; readonly to: number }
 
 /** The waits before each new try of a lost events stream: 1, 2, 4, 8 and 16 s, about half a minute in all. */
 export const RETRY_MS: ReadonlyArray<number> = [1000, 2000, 4000, 8000, 16000]
+/** How long a refresh waits, at most, for the streams it woke to have Shem's answer (ticket 575): it then completes
+ *  and leaves each stream as it is, never lost for the bound. A named constant, so a runner can scale it (ticket 591). */
+export const REFRESH_MS = 5_000
 
 const firstLine = (u: unknown): string => String((u as { message?: unknown })?.message ?? u).split("\n")[0]!.slice(0, 300)
 
@@ -201,7 +219,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
     },
     methods: (type) => json(MethodList, `/${segment(type)}?methods`),
     permissions: (type) => json(Permissions, `/${segment(type)}?permissions`),
-    events: (scope) => {
+    events: (scope, since) => {
       const query = new URLSearchParams({ events: "" })
       if (scope.actor !== undefined) query.set("actor", scope.actor)
       if (scope.key !== undefined) query.set("key", scope.key)
@@ -255,9 +273,18 @@ export const make = (options: HttpOptions): ShemClientShape => {
         const wait = waits[at.tries]
         if (wait === undefined) return Stream.fail(e)
         options.reconnecting?.(e.message)
-        return Stream.unwrap(Effect.as(Effect.sleep(`${wait} millis`), attempt({ at: at.at, tries: at.tries + 1 })))
+        // (the wait, or less: a refresh, or another read answering after a try Shem did not answer at all, ends it
+        //  early, once, as the same try; ticket 575)
+        const woken = options.wake === undefined
+          ? Effect.never
+          : Effect.callback<void>((resume) => {
+            const forget = options.wake!(() => { forget(); resume(Effect.void) }, e.status === null)
+            return Effect.sync(forget)
+          })
+        return Stream.unwrap(Effect.as(Effect.raceFirst(Effect.sleep(`${wait} millis`), woken), attempt({ at: at.at, tries: at.tries + 1 })))
       }
-      return attempt(undefined)
+      // (a spent stream asked again by `following`: its one ask, with no waits left, and the gap from its loss)
+      return attempt(since === undefined ? undefined : { at: since, tries: waits.length })
     },
     create: (type, argument) => json(Created, `/${segment(type)}`, argument),
     call: (type, key, method, argument) => json(Schema.Json, `/${segment(type)}/${segment(key)}/${segment(method)}`, argument),
@@ -284,17 +311,58 @@ export const http = (options: HttpOptions): Layer.Layer<ShemClient> => Layer.suc
 
 /** `client` writing what each read meets to the connection Atom: connected on an answer, lost (with the reason) on
  *  an unreachable server or a lost stream. A refusal or a missing actor is an answer: still connected. */
-export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegistry, now: () => number = Date.now): ShemClientShape => {
-  // (an answer while an events stream is being asked again is still an answer, but the status stays `reconnecting`
-  //  until that stream is heard again or its tries run out: ticket 559)
+/** What a host wires into `tracked` beyond its registry (ticket 575, `httpTracked`): `answered`, Shem answering a
+ *  read while the stream is down; `refreshWaits`, a refresh waking each stream waiting to be asked again, how many;
+ *  `outcomes`, each stream's try coming to something, which a refresh waits for. */
+export interface TrackedWiring {
+  readonly answered?: (() => void) | undefined
+  readonly refreshWaits?: (() => number) | undefined
+  readonly outcomes?: Outcomes | undefined
+}
+
+/** A count of streams' tries that came to something (opened, resumed, asked again, spent), and a wait for more. */
+export interface Outcomes {
+  readonly note: () => void
+  readonly count: () => number
+  readonly until: (count: number, ms: number) => Effect.Effect<void>
+}
+export const outcomes = (): Outcomes => {
+  let n = 0
+  const waiters = new Set<() => void>()
+  return {
+    note: () => { n++; for (const w of [...waiters]) w() },
+    count: () => n,
+    until: (count, ms) => Effect.callback<void>((resume) => {
+      const check = () => { if (n >= count) { waiters.delete(check); resume(Effect.void) } }
+      waiters.add(check)
+      check()
+      return Effect.sync(() => { waiters.delete(check) })
+    }).pipe(Effect.timeoutOption(`${ms} millis`), Effect.asVoid)
+  }
+}
+
+export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegistry, now: () => number = Date.now, wiring: TrackedWiring = {}): ShemClientShape => {
+  const { answered } = wiring
+  // (an answer while the events stream is down is still an answer, but the status stays what the stream left it,
+  //  `reconnecting` or `lost` with its reason, until that stream is heard again: tickets 559 and 575. Only the
+  //  stream's own writes, which say `eventsDown`, change it then)
   const set = (next: Partial<ConnectionState> & Pick<ConnectionState, "state" | "message">) => {
     const current = registry.get(connectionAtom)
-    registry.set(connectionAtom, next.state === "connected" && current.state === "reconnecting"
-      ? { ...current, ...next, state: "reconnecting", message: current.message }
-      : { ...current, ...next })
+    const held = next.state === "connected" && current.eventsDown === true && next.eventsDown === undefined
+    registry.set(connectionAtom, held ? { ...current, ...next, state: current.state, message: current.message } : { ...current, ...next })
+    // (and Shem answering ends the down stream's wait, so it is asked now: `HttpOptions.wake`)
+    if (held) answered?.()
   }
   const met = (e: ShemError) =>
     Effect.sync(() => e.kind === "unreachable" ? set({ state: "lost", message: e.message }) : set({ state: "connected", message: null, at: now() }))
+  // (the stream's own end: lost, and down until it is heard again; an answer that is not unreachable is Shem's)
+  const streamMet = (e: ShemError) =>
+    Effect.sync(() => {
+      wiring.outcomes?.note()
+      return e.kind === "unreachable"
+        ? set({ state: "lost", message: e.message, eventsDown: true })
+        : set({ state: "connected", message: null, at: now(), eventsDown: false })
+    })
   const ok = Effect.sync(() => set({ state: "connected", message: null, at: now() }))
   const asked = (by: 1 | -1) => Effect.sync(() => {
     const current = registry.get(connectionAtom)
@@ -303,11 +371,13 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
   // (the events stream answers as it delivers, and is then known to be served here; the Atom is written at most once a second for it, so a firehose of
   //  1 000 events a second does not redraw the frame a thousand times)
   let last = 0
+  // (the spent streams `following` parked, woken by a refresh: one ask each)
+  const parked = new Set<() => void>()
   const heard = Effect.sync(() => {
     const t = now()
     if (t - last < 1000) return
     last = t
-    set({ state: "connected", message: null, at: t, events: true })
+    set({ state: "connected", message: null, at: t, events: true, eventsDown: false })
   })
   return {
     connection: client.connection,
@@ -317,19 +387,28 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     methods: (type) => client.methods(type).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     permissions: (type) => client.permissions(type).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     // (each stream counted while it is open, so the status bar can tell "still asking" from "not asked here": ticket 451)
-    events: (scope) => client.events(scope).pipe(
+    events: (scope, since) => client.events(scope, since).pipe(
       Stream.onStart(asked(1)),
       Stream.ensuring(asked(-1)),
       Stream.tap(() => heard),
       Stream.tapError((e) => e.kind === "not-found" || e.kind === "unsupported"
-        ? Effect.sync(() => set({ state: "connected", message: null, at: now(), events: false }))
-        : met(e))),
+        ? Effect.sync(() => set({ state: "connected", message: null, at: now(), events: false, eventsDown: false }))
+        : streamMet(e))),
     create: (type, argument) => client.create(type, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     call: (type, key, method, argument) => client.call(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     submit: (type, key, method, argument) => client.submit(type, key, method, argument).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     cancel: (receipt) => client.cancel(receipt).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     cancelTimer: (timer) => client.cancelTimer(timer).pipe(Effect.tap(() => ok), Effect.tapError(met)),
-    restart: () => client.restart().pipe(Effect.tap(() => ok), Effect.tapError(met))
+    restart: () => client.restart().pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    wakes: (now) => { parked.add(now); return () => { parked.delete(now) } },
+    // (each stream parked or waiting asked now, and the refresh done once each has come to something, or after
+    //  REFRESH_MS: so a host's settle sees the stream's answer, as it sees a read's)
+    refresh: () => Effect.suspend(() => {
+      const from = wiring.outcomes?.count() ?? 0
+      const woken = parked.size + (wiring.refreshWaits?.() ?? 0)
+      for (const now of [...parked]) now()
+      return woken === 0 || wiring.outcomes === undefined ? Effect.void : wiring.outcomes.until(from + woken, REFRESH_MS)
+    })
   }
 }
 
@@ -359,25 +438,80 @@ export const scopedEvents = (client: ShemClientShape, endMs = 5_000) => Effect.g
     const ended = yield* Deferred.await(ending).pipe(Effect.timeoutOption(`${endMs} millis`))
     if (Option.isNone(ended)) return yield* Effect.die(new Error(copy.client.streamsNotEnded(endMs, [...open.values()])))
   }))
-  const events: ShemClientShape["events"] = (scope) => Stream.suspend(() => {
+  const events: ShemClientShape["events"] = (scope, since) => Stream.suspend(() => {
     if (Deferred.isDoneUnsafe(closed)) return Stream.empty
     const id = next++
     open.set(id, `${client.connection.url}/?events${scope.actor === undefined ? "" : `&actor=${scope.actor}`}${scope.key === undefined ? "" : `&key=${scope.key}`}`)
-    return client.events(scope).pipe(
+    return client.events(scope, since).pipe(
       Stream.interruptWhen(Deferred.await(closed)),
       Stream.ensuring(Effect.suspend(() => {
         open.delete(id)
         return open.size === 0 && idle !== undefined ? Deferred.succeed(idle, undefined) : Effect.void
       })))
   })
-  return { ...client, events }
+  // (a stream `following` parked is woken when the scope closes, and its ask is then empty: it ends with the scope)
+  const waiting = new Set<() => void>()
+  // (finalizers run last added first: this one marks the scope closed itself, so the ask it wakes to is empty)
+  yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined).pipe(Effect.andThen(Effect.sync(() => { for (const now of [...waiting]) now() }))))
+  const wakes: ShemClientShape["wakes"] = (now) => {
+    if (Deferred.isDoneUnsafe(closed)) { now(); return () => {} }
+    waiting.add(now)
+    const forget = client.wakes?.(now)
+    return () => { waiting.delete(now); forget?.() }
+  }
+  return { ...client, events, wakes }
 })
+
+/** What a followed events stream says (ticket 575, decision 1282): what one of its rounds gave, or that it was
+ *  lost, with why. Each view matches both (`followed`), so none can forget the loss. */
+export type Followed<A> = { readonly _tag: "Heard"; readonly value: A } | { readonly _tag: "Lost"; readonly message: string }
+/** `Followed` matched: both cases, always. */
+export const followed = <A, B>(cases: { readonly Heard: (value: A) => B; readonly Lost: (message: string) => B }) => (f: Followed<A>): B =>
+  f._tag === "Heard" ? cases.Heard(f.value) : cases.Lost(f.message)
+
+/** The events of `scope`, followed (ticket 575): `round` over each stream asked, and once one is spent (its tries
+ *  run out, or never answered) one `Lost` with why, then parked, not ended. A wake (`ShemClientShape.wakes`: the
+ *  user's refresh) asks it once more, as `since` its loss: refused, one more `Lost` with the new reason, parked
+ *  again; answered, its events go on in order, the gap from the loss named. Reads never wake it. It ends only with
+ *  its scope (`scopedEvents`), or on an answer that is Shem's no (not served, not an event), as `events` does. */
+export const following = <A, R = never>(
+  scope: EventScope,
+  // (`again`: this round is a stream asked again after it was lost)
+  round: (events: Stream.Stream<ShemEvent, ShemError>, again: boolean) => Stream.Stream<A, ShemError, R>
+): Stream.Stream<Followed<A>, ShemError, R | ShemClient> =>
+  Stream.unwrap(Effect.gen(function*() {
+    const client = yield* ShemClient
+    const woken = client.wakes === undefined
+      ? Effect.never
+      : Effect.callback<void>((resume) => {
+        const forget = client.wakes!(() => { forget(); resume(Effect.void) })
+        return Effect.sync(forget)
+      })
+    const go = (since: number | undefined): Stream.Stream<Followed<A>, ShemError, R> =>
+      round(client.events(scope, since), since !== undefined).pipe(
+        Stream.map((value): Followed<A> => ({ _tag: "Heard", value })),
+        Stream.catchIf((e) => e.kind === "unreachable", (e) => {
+          const at = since ?? Date.now()
+          const lost: Followed<A> = { _tag: "Lost", message: e.message }
+          return Stream.concat(Stream.succeed(lost), Stream.unwrap(Effect.as(woken, Stream.suspend(() => go(at)))))
+        }))
+    return go(undefined)
+  }))
+
+/** The user's refresh, as a Command the views run with their own (R, the page's refresh; ticket 575): every spent
+ *  stream is asked again, once (`ShemClientShape.refresh`). Silent. */
+export class RefreshStreams extends Command.Service<RefreshStreams>()("shem-console/RefreshStreams", {}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* ShemClient
+    return () => client.refresh?.() ?? Effect.void
+  }))
+}
 
 /** `http`, tracked: the Layer both hosts provide (with an `AtomRegistry`). */
 /** What an events stream answered tells the connection Atom: connected, and its events served, though nothing has
  *  arrived on it yet (a quiet application's stream is still `events on`, ticket 195). */
 export const eventsOpened = (registry: AtomRegistry.AtomRegistry, now: () => number = Date.now) => () =>
-  registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true })
+  registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true, eventsDown: false })
 
 /** What an events stream tells the connection Atom as it goes (ticket 559): opened; being asked again after it
  *  ended (`reconnecting`, with why); heard again (connected, with the gap whose wires are not shown). Both hosts
@@ -389,19 +523,27 @@ export interface StreamHooks {
 }
 export const streamHooks = (registry: AtomRegistry.AtomRegistry, now: () => number = Date.now) => ({
   opened: eventsOpened(registry, now),
-  reconnecting: (message: string) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "reconnecting", message }),
-  resumed: (gap: Gap) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true, gap })
+  reconnecting: (message: string) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "reconnecting", message, eventsDown: true }),
+  resumed: (gap: Gap) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true, gap, eventsDown: false })
 })
 
 export const httpTracked = (options: HttpOptions): Layer.Layer<ShemClient, never, AtomRegistry.AtomRegistry> =>
   Layer.effect(ShemClient, Effect.gen(function*() {
     const registry = yield* AtomRegistry.AtomRegistry
     const hooks = streamHooks(registry)
+    // (the streams waiting to be asked again, each with whether a read answering may wake it: ticket 575)
+    const waiting = new Map<() => void, boolean>()
+    const told = outcomes()
     const client = yield* scopedEvents(tracked(make({
       ...options,
-      opened: () => { options.opened?.(); hooks.opened() },
-      reconnecting: (message) => { options.reconnecting?.(message); hooks.reconnecting(message) },
-      resumed: (gap) => { options.resumed?.(gap); hooks.resumed(gap) }
-    }), registry))
+      wake: (now, byReads) => { waiting.set(now, byReads); return () => { waiting.delete(now) } },
+      opened: () => { options.opened?.(); hooks.opened(); told.note() },
+      reconnecting: (message) => { options.reconnecting?.(message); hooks.reconnecting(message); told.note() },
+      resumed: (gap) => { options.resumed?.(gap); hooks.resumed(gap); told.note() }
+    }), registry, Date.now, {
+      answered: () => { for (const [now, byReads] of [...waiting]) if (byReads) now() },
+      refreshWaits: () => { const all = [...waiting.keys()]; for (const now of all) now(); return all.length },
+      outcomes: told
+    }))
     return options.connection.readOnly === true ? readOnly(client) : client
   }))

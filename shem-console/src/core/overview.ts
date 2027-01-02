@@ -21,7 +21,7 @@
 import { Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { WriteAction } from "./actor-list.ts"
-import { ShemClient } from "./client.ts"
+import { followed, following, RefreshStreams, ShemClient } from "./client.ts"
 import { commandLine } from "./commands.ts"
 import { copy } from "./copy.ts"
 import type { ShemError } from "./domain.ts"
@@ -52,6 +52,8 @@ export const OverviewMessage = UiSchema.TaggedEnum({
   HeardDefect: { connection: Schema.String, defect: Defect },
   /** The events stream failed: the defects card says so, the other cards are untouched. */
   LostEvents: { message: Schema.String },
+  /** The stream heard after it was lost (ticket 575): the note that it was lost goes. */
+  HeardEvents: {},
   /** The props named another connection: what was heard on the one before is dropped. */
   ChangedConnection: { connection: Schema.String },
   MovedCursor: { by: Schema.Number },
@@ -102,6 +104,8 @@ export const reduce = (model: OverviewModel, message: OverviewMessage): Overview
       return { ...model, defects: [message.defect, ...model.defects].slice(0, RECENT), eventsLost: null }
     case "LostEvents":
       return { ...model, eventsLost: message.message }
+    case "HeardEvents":
+      return model.eventsLost === null ? model : { ...model, eventsLost: null }
     case "ChangedConnection":
       return message.connection === model.connection ? model : overviewInit(message.connection)
     case "MovedCursor":
@@ -139,14 +143,18 @@ export class RestartApplication extends Command.Service<RestartApplication>()("s
 
 /** The defects the events stream delivers, each named with the method of the call it ended (the `invoke` before it). */
 export const defectsOn = (connection: string) =>
-  Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({}) })).pipe(
-    Stream.mapAccum(() => new Map<string, string>(), (methods, e) => {
+  // (a stream asked again after it was lost: its first event says it is heard, which clears the note; ticket 575)
+  following({}, (events, again) => events.pipe(
+    Stream.mapAccum(() => ({ methods: new Map<string, string>(), heard: !again }), (round, e) => {
+      const first = round.heard ? [] : [OverviewMessage.HeardEvents()]
+      const next = { methods: round.methods, heard: true }
       const id = `${e.actor}\u0000${e.key}`
-      if (e.wire === "invoke" && e.method !== undefined) methods.set(id, e.method)
-      if (e.wire !== "end" || (e.end !== "defect" && e.end !== "interrupted")) return [methods, []]
-      const method = e.method ?? methods.get(id) ?? null
-      return [methods, [OverviewMessage.HeardDefect({ connection, defect: { at: e.at, actor: e.actor, key: e.key, method, end: e.end } })]]
-    }),
+      if (e.wire === "invoke" && e.method !== undefined) round.methods.set(id, e.method)
+      if (e.wire !== "end" || (e.end !== "defect" && e.end !== "interrupted")) return [next, first]
+      const method = e.method ?? round.methods.get(id) ?? null
+      return [next, [...first, OverviewMessage.HeardDefect({ connection, defect: { at: e.at, actor: e.actor, key: e.key, method, end: e.end } })]]
+    }))).pipe(
+    Stream.map(followed({ Heard: (m): OverviewMessage => m, Lost: (message): OverviewMessage => OverviewMessage.LostEvents({ message }) })),
     Stream.catch((e: ShemError) => Stream.make(OverviewMessage.LostEvents({ message: e.message })))
   )
 
@@ -193,6 +201,9 @@ export const OverviewLogic = Component.define({
       }
       case "RequestedType":
         return $.set(next).emit(OverviewEvents.OpenedType({ type: message.type }))
+      case "RequestedRefresh":
+        // (R reads the counts again, and asks a spent events stream again: ticket 575)
+        return $.set(next).run(RefreshStreams.make())
       default:
         return next
     }

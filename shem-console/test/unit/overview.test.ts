@@ -4,8 +4,9 @@
 // values, when nothing matched or at all.
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
+import { Component } from "effect/ui"
 import { Story } from "effect/ui/testing"
-import { ShemClient } from "../../src/core/client.ts"
+import { RefreshStreams, ShemClient } from "../../src/core/client.ts"
 import { ConsoleLogic, ConsoleMessage, Screen, top } from "../../src/core/console.ts"
 import { copy } from "../../src/core/copy.ts"
 import { type ShemEvent, ShemError } from "../../src/core/domain.ts"
@@ -180,6 +181,8 @@ describe("Overview: defects from the events stream, and its keys", () => {
       s.emitted({ _tag: "Opened", type: "order", key: "arg:o-1" })
       s.send(OverviewMessage.RequestedRefresh())
       assert.strictEqual(s.model.generation, 1)
+      // (and a spent events stream is asked again: ticket 575)
+      s.resolve(RefreshStreams, Component.noop)
       s.keepPending("counts")
     }))
 

@@ -188,8 +188,8 @@ export const listBindings = (model: ActorListModel, keymap?: KeyMap) => {
   const options = { host: "terminal" as const, ...(keymap === undefined ? {} : { map: keymap }) }
   const gate = model.gate ?? "open"
   const asking: ReadonlyArray<Row<ActorListMessage>> = gate === "ask"
-    ? [{ key: "enter", message: ActorListMessage.AcceptedCost() }, { key: "n", message: ActorListMessage.DeclinedCost() }, { key: "R", message: ActorListMessage.RequestedLoad() }]
-    : gate === "held" ? [{ key: "enter", message: ActorListMessage.AcceptedCost() }, { key: "R", message: ActorListMessage.RequestedLoad() }] : []
+    ? [{ key: "enter", message: ActorListMessage.AcceptedCost() }, { key: "n", message: ActorListMessage.DeclinedCost() }, { key: "R", message: ActorListMessage.RequestedRefresh() }]
+    : gate === "held" ? [{ key: "enter", message: ActorListMessage.AcceptedCost() }, { key: "R", message: ActorListMessage.RequestedRefresh() }] : []
   return [
     ...(gate === "open" ? keyTable(listKeys, tuiKeys, options) : keyTable(asking, tuiKeys, options)),
     ...keyTable([{ key: "/", message: TuiListMessage.PressedSlash() }], tuiKeys, options)

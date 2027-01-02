@@ -3,9 +3,11 @@
 // where it was. Then the detail's rules as a Story.
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
+import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 import { ActorDetailLogic, ActorDetailMessage } from "../../src/core/actor-detail.ts"
+import { RefreshStreams } from "../../src/core/client.ts"
 import { Screen } from "../../src/core/console.ts"
 import { WebConsole } from "../../src/web/views.ts"
 import { detail, row, savedOf, worldLayer } from "./harness.ts"
@@ -70,6 +72,8 @@ describe("first slice: the actor detail", () => {
       s.loaded("detail", detail("counter", "create:a", 2, 2))
       s.send(ActorDetailMessage.RequestedRefresh())
       assert.strictEqual(s.model.generation, 2)
+      // (and a spent events stream is asked again: ticket 575)
+      s.resolve(RefreshStreams, Component.noop)
       s.loaded("detail", detail("counter", "create:a", 2, 2))
     }))
 })

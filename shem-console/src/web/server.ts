@@ -193,6 +193,8 @@ export const start = async (options: ServerOptions): Promise<Running> => {
     } catch (e) {
       return refuse(res, 502, copy.web.backend.didNotAnswer(to.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
     }
+    // (Shem answered: a stream of this connection waiting to be asked again is asked now; ticket 575)
+    live.wake(conn(to).name)
     res.writeHead(upstream.status, {
       "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
       "cache-control": "no-store",

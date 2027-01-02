@@ -62,6 +62,8 @@ interface Feed {
   readonly abort: AbortController
   /** While the upstream is being asked again: the `reconnecting` event a reader joining now is sent first. */
   reconnecting: string | null
+  /** While the upstream waits to be asked again: what ends that wait now (`wake`, ticket 575); else null. */
+  woken: (() => void) | null
 }
 
 /** What a feed holds, for the tests: its ring, and each reader's lag and its socket's buffer. */
@@ -140,7 +142,7 @@ export const feeds = (options: FeedOptions = FEED_DEFAULTS) => {
     if (live !== undefined) return live
     const feed: Feed = {
       key, connection: name, scope, epoch: `${Date.now().toString(36)}${(epochs++).toString(36)}`, ring: [], readers: new Set(),
-      next: 1, idle: undefined, abort: new AbortController(), reconnecting: null
+      next: 1, idle: undefined, abort: new AbortController(), reconnecting: null, woken: null
     }
     all.set(key, feed)
     void upstream(feed, held)
@@ -205,9 +207,13 @@ export const feeds = (options: FeedOptions = FEED_DEFAULTS) => {
       lost.tries++
       feed.reconnecting = named("reconnecting", { message: failed!.message })
       tell(feed, feed.reconnecting)
+      // (the wait, or less: another read of this connection answering ends it early, once, as the same try)
       await new Promise<void>((go) => {
-        const t = setTimeout(go, wait)
-        signal.addEventListener("abort", () => { clearTimeout(t); go() }, { once: true })
+        const done = () => { clearTimeout(t); feed.woken = null; go() }
+        const t = setTimeout(done, wait)
+        // (only after a try Shem did not answer at all: after a 5xx or a cut, a read answering is no news)
+        feed.woken = failed!.status === null ? done : null
+        signal.addEventListener("abort", done, { once: true })
       })
       if (signal.aborted) return
     }
@@ -255,5 +261,11 @@ export const feeds = (options: FeedOptions = FEED_DEFAULTS) => {
     all.clear()
   }
 
-  return { follow, stats, close }
+  /** Shem answered a read of `connection` (the backend's proxy): each of its feeds waiting to ask its upstream again
+   *  asks it now (ticket 575), as the terminal's client does (src/core/client.ts, `HttpOptions.wake`). */
+  const wake = (connection: string) => {
+    for (const f of all.values()) if (f.connection === connection) f.woken?.()
+  }
+
+  return { follow, stats, close, wake }
 }

@@ -135,6 +135,8 @@ const proxyTo = async (target: string) => {
     server = createServer((req, res) => {
       const up = request({ host: to.hostname, port: to.port, path: req.url, method: req.method, headers: endToEnd(req.headers) }, (r) => {
         res.writeHead(r.statusCode ?? 502, endToEnd(r.headers))
+        // (the headers passed on at once, as Shem sends them (serve.ts): a stream with nothing to say yet is answered)
+        res.flushHeaders()
         r.pipe(res)
       })
       up.on("error", () => res.destroy())

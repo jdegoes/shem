@@ -1017,7 +1017,14 @@ there, and is not asked again. Once it is heard again, the chip reads
 keeps no history, so the wires it delivered between the loss and the
 reconnect are not shown in the live views. Reload a list to read what
 changed. After the last try the chip reads `✗ lost`, with why that try
-failed.
+failed. The chip follows the stream itself: while the stream is being
+asked again or is lost, other reads that answer don't change it. It
+reads `● connected` again only once the stream is heard. When a try got
+no answer at all and another read answers, Shem is back, so the
+console asks the stream again at once instead of waiting out the rest
+of that wait. A refresh (R) asks a waiting stream again at once. A
+lost stream stays lost until you refresh: each refresh asks it once
+more, and once it's heard the chip names the gap.
 
 The sidebar lists
 Actors and each type with its count, and Events. Checks and Jobs are

@@ -21,7 +21,10 @@ export const ConnectionState = Schema.Struct({
   eventsAsked: Schema.optional(Schema.Number),
   /** The last time an events stream was heard again after it ended (ms since the epoch, both): what Shem delivered
    *  between is not shown, since `?events` keeps no history (ticket 559). Absent: no stream has been lost. */
-  gap: Schema.optional(Schema.Struct({ from: Schema.Number, to: Schema.Number }))
+  gap: Schema.optional(Schema.Struct({ from: Schema.Number, to: Schema.Number })),
+  /** Whether the events stream is down: being asked again, or lost, and not heard since (ticket 575). Only the stream
+   *  sets and clears it; while it is set, another read's answer leaves the state and its reason as they are. */
+  eventsDown: Schema.optional(Schema.Boolean)
 })
 export type ConnectionState = typeof ConnectionState.Type
 

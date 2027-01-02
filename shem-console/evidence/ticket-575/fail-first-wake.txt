@@ -1,0 +1,11 @@
+# ticket 575 wake cases on the branch's first commit (the stream's own state, no wake, no park): git checkout HEAD -- src
+     × reads answering while ?events gets no answer: the tries run out, ?events asked no more than they allow, and lost 11028ms
+     × a Shem that is back is heard at the next read, not after the wait 3178ms
+     × reads answering while ?events gets no answer: the feed's tries run out, ?events asked no more than they allow 10116ms
+     × a Shem that is back is heard at the next read, not after the wait 3311ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+TimeoutError: Operation timed out after '1s'
+AssertionError: expected 'reconnecting' to equal 'connected'
+AssertionError: the page's stream ends once the feed's tries are spent: expected undefined to not equal undefined
+AssertionError: expected 'reconnecting' to equal 'connected'
+      Tests  4 failed (4)

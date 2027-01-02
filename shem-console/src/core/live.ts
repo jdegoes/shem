@@ -17,7 +17,7 @@
 import { Effect, Schedule, Schema, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { Command, UiSchema } from "effect/ui"
-import { ShemClient } from "./client.ts"
+import { followed, following, ShemClient } from "./client.ts"
 import { runWrite, targetOf, Write } from "./dialogs.ts"
 import type { ActorId, ShemError } from "./domain.ts"
 
@@ -140,11 +140,12 @@ export const feed = (watched: ReadonlyArray<ActorId>, options: FeedOptions = {})
     return Stream.concat(Stream.make({ _tag: "Mode", mode: Mode.Polling({ everyMs: plan.everyMs }) } as FeedSignal), polled(watched, plan))
   }
   const one = watched.length === 1 ? watched[0] : undefined
-  const events = Stream.unwrap(Effect.gen(function*() {
-    return (yield* ShemClient).events(one === undefined ? {} : { actor: one.type, key: one.key })
-  })).pipe(
+  const events = following(one === undefined ? {} : { actor: one.type, key: one.key }, (events) => events.pipe(
     Stream.filter((e) => (e.wire === "end" || e.wire === "init") && (one === undefined || (e.actor === one.type && e.key === one.key))),
     Stream.mapEffect((e) => changed({ type: e.actor, key: e.key }, e.wire === "init" ? "init" : "end"))
+  )).pipe(
+    // (a lost stream is parked, not ended: the view stays streaming, and a refresh asks it again; ticket 575)
+    Stream.flatMap(followed({ Heard: (signal) => Stream.succeed(signal), Lost: () => Stream.empty }))
   )
   return Stream.concat(Stream.make({ _tag: "Mode", mode: Mode.Streaming() } as FeedSignal), events).pipe(
     Stream.catch((e: ShemError) => e.kind === "unsupported" || e.kind === "not-found" ? fallback() : Stream.empty)
@@ -155,9 +156,11 @@ export const feed = (watched: ReadonlyArray<ActorId>, options: FeedOptions = {})
  *  invalidates its type's list and the counts, and is said once. Nothing where the provider has no stream: a poll
  *  watches the actors shown, and a new one shows on the next read. */
 export const created: Stream.Stream<ActorId, never, ShemClient | Reactivity.Reactivity> =
-  Stream.unwrap(Effect.gen(function*() { return (yield* ShemClient).events({}) })).pipe(
+  following({}, (events) => events.pipe(
     Stream.filter((e) => e.wire === "init"),
-    Stream.mapEffect((e) => Reactivity.invalidate([typeKey(e.actor), COUNTS]).pipe(Effect.as({ type: e.actor, key: e.key }))),
+    Stream.mapEffect((e) => Reactivity.invalidate([typeKey(e.actor), COUNTS]).pipe(Effect.as({ type: e.actor, key: e.key })))
+  )).pipe(
+    Stream.flatMap(followed({ Heard: (id) => Stream.succeed(id), Lost: () => Stream.empty })),
     Stream.catch(() => Stream.empty)
   )
 

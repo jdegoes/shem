@@ -49,7 +49,7 @@ export const listKeys: ReadonlyArray<Row<ActorListMessage>> = [
   { key: "G", message: ActorListMessage.MovedToEdge({ edge: "last" }) },
   { key: "enter", message: ActorListMessage.RequestedOpen() },
   { key: "n", message: ActorListMessage.RequestedShowNew() },
-  { key: "R", message: ActorListMessage.RequestedLoad() },
+  { key: "R", message: ActorListMessage.RequestedRefresh() },
   // (ticket 200: marks, the comparison, the write keys on the marked rows or the focused one, and all matching)
   { key: "space", message: ActorListMessage.ToggledMark() },
   { key: "d", message: ActorListMessage.RequestedCompare() },

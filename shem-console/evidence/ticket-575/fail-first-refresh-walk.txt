@@ -1,0 +1,5 @@
+# ticket 575's walk, R asking the spent stream again, on the branch's first commit (no park): git checkout HEAD -- src
+     × the chip reads lost, and still does once the list has been read again and answered 14442ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: R asked the stream again, once; the stub saw: list GET /counter?limit=1000, list GET /counter?limit=1000, list GET /counter?limit=1 (probe), list GET /cart?limit=997, inspect GET /counter/create%3A6304963a-48a6-5d84-6b9d-4a4ee5515c2c (probe), events GET /?events, history GET /counter/create%3A6304963a-48a6-5d84-6b9d-4a4ee5515c2c/history?limit=1 (probe), list GET /cart?limit=1000, l
+      Tests  1 failed (1)

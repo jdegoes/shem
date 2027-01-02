@@ -1,0 +1,5 @@
+# the burst case with the wake armed after every try (the un-narrowed wake): src/core/client.ts without 'e.status !== null'
+     × a burst of reads answering while a 503 stream waits wakes nothing: reconnecting, asked no more than its tries (ticket 575) 173ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: the burst woke no wait: expected [ 'lost', 3 ] to deeply equal [ 'reconnecting', 1 ]
+      Tests  1 failed | 6 passed (7)

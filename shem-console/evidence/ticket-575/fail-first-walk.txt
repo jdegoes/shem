@@ -1,0 +1,5 @@
+# ticket 575 fail-first (walk) on main 1742c87ad's src
+     × the chip reads lost, and still does once the list has been read again and answered 5307ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: after a list read answered at 4, 13 ms, the chip read ["● connected","✗ lost: http://127.0.0.1:60718 did not answer: HTTPParserError: Response does not match the HTTP/1.1 protocol (Expected HTTP/, RTSP/ or ICE/)","● connected"]; the stub saw: list GET /counter?limit=1000, list GET /counter?limit=1000, list GET /counter?limit=1 (probe), list GET /cart?limit=997, inspect GET /counter/create%3A48fcf3e4-9331-5f66-33db-8960e85f0f2e (probe), list GET /cart?limit=1000, events GET /?events, history GET /counter/create%3A48fcf3e4-9331-5f66-33db-8960e85f0f2e/history?limit=1 (probe), list GET /counter?methods (probe), null GET /?calls&limit=1 (probe), events GET /?events (probe), null POST / (probe), list GET /counter?limit=1000, list GET /cart?limit=997: expected false to be true
+      Tests  1 failed (1)

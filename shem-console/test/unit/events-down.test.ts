@@ -90,4 +90,26 @@ describe("an events stream answered 5xx is down, not connected (ticket 574)", ()
     assert.isTrue(Exit.isFailure(exit))
     assert.include(String(exit), "an events stream did not end within 100 ms of the client closing: http://shem.test/?events&actor=counter&key=c1")
   }))
+
+  it.live("a burst of reads answering while a 503 stream waits wakes nothing: reconnecting, asked no more than its tries (ticket 575)", () => Effect.gen(function*() {
+    // (after a 5xx Shem answered: a read answering is no news, so the waits run as counted, decision 1282)
+    let events = 0
+    const fetch = (async (input: string | URL | Request) => {
+      if (String(input).includes("?events")) { events++; return new Response(`{"error":"upstream 503"}`, { status: 503, headers: { "content-type": "application/json" } }) }
+      return new Response(`{"actors":[],"next":null}`, { status: 200, headers: { "content-type": "application/json" } })
+    }) as typeof globalThis.fetch
+    const registry = AtomRegistry.make()
+    const layer = ShemClient.httpTracked({ connection: { url: "http://shem.test", types: ["counter"] }, base: "http://shem.test", fetch, retryMs: [400, 400] })
+      .pipe(Layer.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry)))
+    yield* Effect.scoped(Effect.gen(function*() {
+      const client = yield* ShemClient.ShemClient
+      yield* Effect.forkScoped(Stream.runDrain(client.events({})))
+      while (registry.get(connectionAtom).state !== "reconnecting") yield* Effect.sleep("5 millis")
+      for (let i = 0; i < 30; i++) yield* Effect.exit(client.actors("counter", { limit: 1, after: null }))
+      yield* Effect.sleep("150 millis")
+      assert.deepStrictEqual([registry.get(connectionAtom).state, events], ["reconnecting", 1], "the burst woke no wait")
+      yield* Effect.sleep("1 second")
+      assert.isAtMost(events, 3, "no more asks than the tries")
+    }).pipe(Effect.provide(layer)))
+  }))
 })
