@@ -131,3 +131,9 @@ A real hang still fails, at most 8 times later.
   cases with more than one walk, not only single-walk ones. 615's
   other half, a parent asserting why each planted case failed, stays
   615's own.
+- 2027-01-02: ticket 589 adds two browser timeouts beside `STEP_MS`
+  and `WAIT_MS` in `test/system/web/walk.ts`: `SECOND_LOOK_MS` (10 s,
+  the second look's click window) and `QUIET_WATCH_MS` (2 s, its
+  no-click watch). Both go through this ticket's factor. The 400 ms
+  fast look stays fixed: a control slower than it only costs a second
+  look.

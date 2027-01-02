@@ -2,7 +2,7 @@
 // a page error, a dead control, a dialog parameter left in the URL, a history entry added by Esc or `-`, and a write
 // from a single-letter key each fail a step; a clean step passes.
 import { assert, describe, it } from "@effect/vitest"
-import { judge, type PageState } from "../system/web/walk-judge.ts"
+import { isLeavingError, judge, type PageState } from "../system/web/walk-judge.ts"
 
 const at = (over: Partial<PageState> = {}): PageState =>
   ({ url: "http://127.0.0.1:7000/actors/cart/k", history: 2, errors: [], dead: [], dialogOpen: false, writes: [], ...over })
@@ -38,5 +38,16 @@ describe("the walk's per-step assertions", () => {
     assert.match(judge("d", at(), at({ writes: ["POST http://127.0.0.1:7000/shem/order/k/pay"] })).join(), /wrote on its own/)
     assert.deepStrictEqual(judge("Enter", at(), at({ writes: ["POST http://127.0.0.1:7000/shem/order/k/pay"] })), [])
     assert.deepStrictEqual(judge("j", at({ writes: ["POST x"] }), at({ writes: ["POST x"] })), [], "only what this step sent")
+  })
+})
+
+describe("the probe's read of a page that may be leaving (ticket 589)", () => {
+  it("only a read cut by a navigation means leaving; any other failure is its own", () => {
+    assert.isTrue(isLeavingError("page.evaluate: Execution context was destroyed, most likely because of a navigation"))
+    assert.isTrue(isLeavingError("frame.evaluate: Frame was detached"))
+    assert.isTrue(isLeavingError("Protocol error (Runtime.callFunctionOn): Cannot find context with specified id"))
+    assert.isFalse(isLeavingError("page.evaluate: Target page, context or browser has been closed"))
+    assert.isFalse(isLeavingError("page.evaluate: TypeError: undefined is not an object"))
+    assert.isFalse(isLeavingError(""))
   })
 })

@@ -14,10 +14,10 @@ beforeAll(async () => { servers = await startServers() }, 120_000)
 afterAll(async () => { await servers?.stop() }, 30_000)
 
 /** Runs `steps` in a walk with `plant` as its init script; the failure it ends with, or `undefined`. */
-const failureOf = async (plant: string | undefined, steps: ReadonlyArray<string>): Promise<string | undefined> => {
+const failureOf = async (plant: string | undefined, steps: ReadonlyArray<string>, more: { readonly notJudged?: string; readonly selfChanging?: string } = {}): Promise<string | undefined> => {
   let walk
   try {
-    walk = await startWalk({ servers, ...(plant === undefined ? {} : { initScript: plant }) })
+    walk = await startWalk({ servers, ...more, ...(plant === undefined ? {} : { initScript: plant }) })
     await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
     for (const key of steps) await walk.press(key)
     return undefined
@@ -127,6 +127,102 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       assert.deepStrictEqual(readdirSync(join(dir, two)).sort(), ["failed-2.png", "failed.png", "trace-2.zip", "trace.zip"], "#588: both walks' files")
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }, 180_000)
+
+  // (#589: a control that changes nothing in 400 ms gets a second look before it is dead. Each plant draws its
+  //  controls as the console first draws, so a fresh load draws them too, and the probe clicks them there)
+  const drawn = (body: string) => whenDrawn(`() => { const d = document.createElement("div"); d.id = "planted-589"; (${body})(d); document.body.prepend(d) }`)
+  const later = `(d) => { const b = document.createElement("button"); b.textContent = "Later"; b.onclick = () => setTimeout(() => { const p = document.createElement("p"); p.textContent = "done"; d.append(p) }, 1000); d.append(b) }`
+  const nothing = `(d) => { const b = document.createElement("button"); b.textContent = "Nothing"; d.append(b) }`
+
+  it("a control whose effect comes 1 s after its click is live (#589)", async () => {
+    assert.strictEqual(await failureOf(drawn(later), ["j"]), undefined)
+  }, 120_000)
+
+  it("a page that changes by itself while the second look watches: not judged, a failure unless the case opts in (#589)", async () => {
+    // ("Nothing" changes nothing but a stored flag; once it is set, every load ticks a counter outside any live region)
+    const plant = drawn(`(d) => {
+      const b = document.createElement("button"); b.textContent = "Nothing"; b.onclick = () => localStorage.setItem("planted-tick", "1"); d.append(b)
+      if (localStorage.getItem("planted-tick") === "1") { const t = document.createElement("span"); d.append(t); let n = 0; setInterval(() => { t.textContent = String(++n) }, 300) }
+    }`)
+    const failed = await failureOf(plant, ["j"]) ?? ""
+    assert.match(failed, /not judged.*button "Nothing" \(by itself, the page changed span/)
+    // (the counter is not in a live region: the walk names it, for the page to mark)
+    assert.match(failed, /change by themselves outside every live region \(mark them\): span/)
+    assert.match(await failureOf(plant, ["j"], { notJudged: "the plant's counter ticks by itself" }) ?? "", /\(mark them\): span/)
+    const why = "the plant's counter ticks by itself"
+    assert.strictEqual(await failureOf(plant, ["j"], { notJudged: why, selfChanging: why }), undefined)
+  }, 180_000)
+
+  it("a marked region that changes by itself: a control whose effect comes 1 s later outside it is live, and a dead one is dead (#589)", async () => {
+    const ticking = `(d) => { const r = document.createElement("div"); r.setAttribute("data-live-region", ""); d.append(r); let n = 0; setInterval(() => { r.textContent = String(++n) }, 200) }`
+    assert.strictEqual(await failureOf(drawn(`(d) => { (${ticking})(d); (${later})(d) }`), ["j"]), undefined)
+    const failed = await failureOf(drawn(`(d) => { (${ticking})(d); (${later})(d); (${nothing})(d) }`), ["j"]) ?? ""
+    assert.match(failed, /dead controls: button "Nothing"/)
+    assert.notMatch(failed, /Later/)
+  }, 180_000)
+
+  it("a timer quiet while the second look watches, ticking in its click window, proves nothing: a dead control beside it is dead (#589)", async () => {
+    // (the timer starts 2.5 s after each load: after the 2 s no-click watch, inside the click window)
+    const plant = drawn(`(d) => {
+      const t = document.createElement("span"); t.setAttribute("role", "timer"); d.append(t)
+      setTimeout(() => { let n = 0; setInterval(() => { t.textContent = String(++n) }, 200) }, 2500)
+      ;(${nothing})(d)
+    }`)
+    assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Nothing"/)
+  }, 120_000)
+
+  it("a click that asks to leave before it settles: the probe's next load waits for that navigation, and neither cuts the other (#589)", async () => {
+    // (the page is busy until it assigns the address, as the console's connection switch is until its answer, so
+    //  quiet returns as the next document begins to load; its address keeps the walk's connection)
+    const plant = drawn(`(d) => {
+      const b = document.createElement("button"); b.textContent = "Switch"
+      b.onclick = () => {
+        d.setAttribute("aria-busy", "true")
+        setTimeout(() => { const u = new URL(location.href); u.searchParams.set("planted", String(Date.now())); location.assign(u.href); d.removeAttribute("aria-busy") }, 300)
+      }
+      d.append(b)
+    }`)
+    assert.strictEqual(await failureOf(plant, ["j", "k", "j"]), undefined)
+  }, 180_000)
+
+  it("a click that asks for no navigation: the probe's navigation step is one read, under 100 ms (#589)", async () => {
+    const walk = await startWalk({ servers })
+    try {
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+      await walk.press("j")
+      // (the test app's links navigate, and their steps wait; every other step is one read)
+      const { none } = walk.navigationSteps()
+      assert.isAbove(none.length, 0)
+      assert.deepStrictEqual(none.filter((ms) => ms >= 100), [])
+    } finally { await walk.close() }
+  }, 120_000)
+
+  it("a click that asks to leave just after it settles: the probe's next load and that navigation (#589, the late form)", async () => {
+    // (the page clears its busy mark, then assigns the address 150 ms later: after quiet returns, as the probe's next
+    //  load begins)
+    const plant = drawn(`(d) => {
+      const b = document.createElement("button"); b.textContent = "Switch"
+      b.onclick = () => {
+        d.setAttribute("aria-busy", "true")
+        setTimeout(() => { d.removeAttribute("aria-busy"); setTimeout(() => { const u = new URL(location.href); u.searchParams.set("planted", String(Date.now())); location.assign(u.href) }, 150) }, 300)
+      }
+      d.append(b)
+    }`)
+    assert.strictEqual(await failureOf(plant, ["j", "k", "j"]), undefined)
+  }, 180_000)
+
+  it("a control whose only effect is a title change is dead: a tooltip is not on the page (#589)", async () => {
+    const plant = drawn(`(d) => { const b = document.createElement("button"); b.textContent = "Retitle"; b.onclick = () => { b.title = String(Date.now()) }; d.append(b) }`)
+    assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retitle"/)
+  }, 120_000)
+
+  it("a control whose only effect is a role=status message, with no request and no navigation, is live (#589)", async () => {
+    const plant = drawn(`(d) => {
+      const s = document.createElement("div"); s.setAttribute("role", "status"); d.append(s)
+      const b = document.createElement("button"); b.textContent = "Copy link"; b.onclick = () => { s.textContent = "copied" }; d.append(b)
+    }`)
+    assert.strictEqual(await failureOf(plant, ["j"]), undefined)
+  }, 120_000)
 
   it("a page error fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") setTimeout(() => { throw new Error("a planted page error") }) })`

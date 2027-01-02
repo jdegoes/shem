@@ -12,6 +12,10 @@ export interface PageState {
   readonly errors: ReadonlyArray<string>
   /** The visible controls whose activation changed nothing (a probe's finding). */
   readonly dead: ReadonlyArray<string>
+  /** The controls the probe's second look could not judge, as the page changed by itself (ticket 589). */
+  readonly unjudged?: ReadonlyArray<string>
+  /** Ticket 589: elements the page changed by itself, outside every live region, while the second look watched. */
+  readonly unmarked?: ReadonlyArray<string>
   /** Whether a dialog is open (`[role=dialog]`, `<dialog open>`). */
   readonly dialogOpen: boolean
   /** Every request so far that is not a read (`METHOD url`). */
@@ -26,6 +30,8 @@ export const judge = (key: string, before: PageState, after: PageState): Readonl
   const out: Array<string> = []
   for (const e of after.errors.slice(before.errors.length)) out.push(`${key}: a page error: ${e}`)
   if (after.dead.length > 0) out.push(`${key}: dead controls: ${after.dead.join("; ")}`)
+  if ((after.unjudged?.length ?? 0) > 0) out.push(`${key}: controls not judged, as the page changed by itself while the probe watched: ${after.unjudged!.join("; ")}`)
+  if ((after.unmarked?.length ?? 0) > 0) out.push(`${key}: elements that change by themselves outside every live region (mark them): ${after.unmarked!.join(", ")}`)
   if (!after.dialogOpen) {
     const params = new URL(after.url).searchParams
     const left = DIALOG_PARAMS.filter((p) => params.has(p))
@@ -36,3 +42,9 @@ export const judge = (key: string, before: PageState, after: PageState): Readonl
   if (/^[A-Za-z0-9]$/.test(key) && wrote.length > 0) out.push(`${key}: a single-letter key wrote on its own: ${wrote.join(", ")}`)
   return out
 }
+
+/** Ticket 589: whether a failed read of a probe page means the page is leaving (its document going away under a
+ *  navigation), and nothing else: Playwright's words for a read cut by a navigation. Any other failure is its own,
+ *  and fails the step with its message (a catch-all read a blank page's failed read as leaving, and hung). */
+export const isLeavingError = (message: string): boolean =>
+  /Execution context was destroyed|because of a navigation|Frame was detached|Cannot find context with specified id/.test(message)

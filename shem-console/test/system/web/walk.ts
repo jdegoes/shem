@@ -15,7 +15,7 @@ import { type Browser, type BrowserContext, chromium, firefox, type Page, webkit
 import { expect, onTestFailed, onTestFinished } from "vitest"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, type StartOptions, startDev } from "../../fixture/shem-dev.ts"
-import { judge, type PageState } from "./walk-judge.ts"
+import { judge, type PageState, isLeavingError } from "./walk-judge.ts"
 
 export type BrowserName = "chromium" | "firefox" | "webkit"
 export const browserName = (): BrowserName => (process.env.SHEM_CONSOLE_BROWSER as BrowserName | undefined) ?? "chromium"
@@ -149,6 +149,16 @@ export const withServers = async <A>(options: StartOptions, fn: (s: Servers) => 
  *  (about 20 s, Firefox) do not fit 20× under it, on purpose: they are a cost bug (tickets 549 and 555). */
 export const STEP_MS = 30_000
 export const WAIT_MS = 60_000
+/** The second look's click window (ticket 589): for a control that changed nothing in 400 ms, how long the page is
+ *  watched after the click, ending at the first change that counts. A browser timeout, like STEP_MS and WAIT_MS
+ *  (ticket 591 scales them). 10 s: ten times the 1 s late effect the walk's plant makes, for a runner that far
+ *  slower, and a third of a step's bound. */
+export const SECOND_LOOK_MS = 10_000
+/** The second look's no-click watch (ticket 589): how long the page is watched, the whole time, for what it changes
+ *  by itself, before the click. A browser timeout too (ticket 591). 2 s: twice the status bar's age's tick, once it
+ *  ticks, and a fifth of the click window, so a second look costs about 2 s more than its click. A self-change with a
+ *  longer lull (the age reads "just now" for 5 s) is not waited out: its region is marked (SELF_CHANGING). */
+export const QUIET_WATCH_MS = 2_000
 const AXE_MS = WAIT_MS
 
 /** Where the page is, for a stuck step's message: its address, what holds it busy, and the focus. Bounded too, as
@@ -204,8 +214,11 @@ const settle = (page: Page) =>
  *  fetch (the harness's, straight to Shem) counts until it answers, as an EventSource until it opens (ticket 416). */
 const TRACK = `(() => {
   if (window.__walkBusy !== undefined) return
-  const busy = { fetches: 0, streams: new Set() }
+  const busy = { fetches: 0, streams: new Set(), leaving: false }
   Object.defineProperty(window, "__walkBusy", { value: busy })
+  // (ticket 589: the page has asked to leave, a location assign or a link, and its next document may not have begun
+  //  loading yet; a probe's reload waits for it rather than cut it, or be cut by it)
+  addEventListener("beforeunload", () => { busy.leaving = true })
   const fetch0 = window.fetch
   window.fetch = function(...args) {
     busy.fetches++
@@ -270,22 +283,82 @@ const controlsOf = (page: Page) => page.evaluate((sel) => [...document.querySele
   return [{ i, sig: `${h.getAttribute("role") ?? h.tagName.toLowerCase()} "${(h.getAttribute("aria-label") ?? h.textContent ?? "").trim().slice(0, 40)}"`, hash: false }]
 }), CONTROLS)
 
-/** Whether clicking control `i` of `page` changes the page, navigates, or sends a request, within 400 ms. */
-const isLive = async (page: Page, i: number) => {
-  let requested = false
-  const onRequest = () => { requested = true }
-  page.on("request", onRequest)
+/** The regions that update by themselves (ticket 589): the page's own live-region semantics, where they match, and
+ *  `data-live-region` where they do not. A change in one is not, alone, a click's effect in the 400 ms look. */
+export const LIVE_REGIONS = '[aria-live]:not([aria-live="off"]), [role="log"], [role="status"], [role="alert"], [role="timer"], [role="marquee"], [data-live-region]'
+/** The live regions that only ever change by themselves (ticket 589): a clock, a ticker, and the marked ones. A change
+ *  in one is never a click's effect, in either look, even when the no-click watch happened to see it quiet (the
+ *  status bar's age reads "just now" for 5 s before it ticks each second). The others (log, status, alert) carry
+ *  messages too, so a change in one the watch saw quiet is a click's effect. */
+export const SELF_CHANGING = '[role="timer"], [role="marquee"], [data-live-region]'
+
+/** What one look at `page` saw, for `ms` at most. With no `click` it is the no-click watch: it runs the whole time and
+ *  records what changed by itself, outside every live region (`outside`), the live regions (`regions`), and whether a
+ *  request went out. With `click`, control `click` is clicked as the look begins and it ends at the first change that
+ *  counts (`changed`): one outside every live region, unless `quiet.outside` says the page changes there by itself
+ *  (then it is `noisy`), or one in a live region not in `quiet.regions` ("all" for the fast look: no live region
+ *  counts). A request ends it too, unless `quiet.requested`. */
+const look = async (page: Page, ms: number, click: number | undefined, quiet: { readonly regions: ReadonlyArray<number> | "all"; readonly outside: boolean; readonly requested: boolean }) => {
+  let requested = false, wake = () => {}
+  const urls: Array<string> = []
   const before = page.url()
-  const mutated = await page.evaluate(([sel, n]) => new Promise<boolean>((go) => {
-    const el = document.querySelectorAll(sel as string)[n as number] as HTMLElement | undefined
-    if (el === undefined) return go(true)
-    const seen = new MutationObserver(() => { seen.disconnect(); go(true) })
-    seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
-    el.click()
-    setTimeout(() => { seen.disconnect(); go(false) }, 400)
-  }), [CONTROLS, i] as const).catch(() => true)
+  const asked = new Promise<void>((go) => { wake = go })
+  const onRequest = (q: { url(): string }) => {
+    requested = true
+    if (urls.length < 4) urls.push(new URL(q.url()).pathname)
+    if (click !== undefined && !quiet.requested) wake()
+  }
+  page.on("request", onRequest)
+  const seen = page.evaluate(([ctl, live, self, n, ms, busy, busyOutside]) => new Promise<{ changed: boolean; regions: Array<number>; outside: boolean; noisy: boolean; unmarked: Array<string>; by: string }>((go) => {
+    const regions = [...document.querySelectorAll(live as string)]
+    const clocks = new Set(regions.flatMap((e, i) => e.matches(self as string) ? [i] : []))
+    const regionOf = (node: Node) => {
+      const el = node.nodeType === 1 ? node as Element : node.parentElement
+      const r = el?.closest(live as string)
+      return r === null || r === undefined ? -1 : regions.indexOf(r)
+    }
+    const changed = new Set<number>(), unmarked = new Set<string>()
+    // (an element as a selector a reader finds in src: its tag, its id or data-part, and its first class)
+    const name = (node: Node) => {
+      const el = node.nodeType === 1 ? node as Element : node.parentElement
+      if (el === null) return "#text"
+      const part = el.getAttribute("data-part")
+      return el.tagName.toLowerCase() + (el.id !== "" ? `#${el.id}` : "") + (part !== null ? `[data-part="${part}"]` : "") + (el.classList.length > 0 ? `.${el.classList[0]}` : "")
+    }
+    let outside = false, noisy = false, by = ""
+    const done = (c: boolean) => { watch.disconnect(); clearTimeout(timer); go({ changed: c, regions: [...changed], outside, noisy, unmarked: [...unmarked].slice(0, 8), by }) }
+    const watch = new MutationObserver((ms) => {
+      for (const m of ms) {
+        // (a tooltip is not on the page: the live word's title is the age, and ticks with it)
+        if (m.type === "attributes" && m.attributeName === "title") continue
+        const r = regionOf(m.target)
+        if (r < 0) { outside = true; if (n === null) unmarked.add(name(m.target)) }
+        else changed.add(r)
+        if (n === null) continue
+        if (r < 0) { if (busyOutside) noisy = true; else { by = name(m.target); return done(true) } }
+        else if (busy !== "all" && !(busy as Array<number>).includes(r) && !clocks.has(r)) { by = `${name(regions[r]!)} (a live region)`; return done(true) }
+      }
+    })
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+    const timer = setTimeout(() => done(false), ms as number)
+    if (n !== null) {
+      const el = document.querySelectorAll(ctl as string)[n as number] as HTMLElement | undefined
+      if (el === undefined) return done(true)
+      el.click()
+    }
+  }), [CONTROLS, LIVE_REGIONS, SELF_CHANGING, click ?? null, ms, quiet.regions, quiet.outside] as const)
+  // (a navigation ends the document: the look reads as changed)
+  const r = await Promise.race([seen, asked.then(() => undefined)]).catch(() => ({ changed: true, regions: [], outside: true, noisy: false, unmarked: [] as Array<string>, by: "" }))
   page.off("request", onRequest)
-  return mutated || requested || page.url() !== before
+  return { changed: r?.changed ?? false, regions: r?.regions ?? [], outside: r?.outside ?? false, noisy: r?.noisy ?? false, unmarked: r?.unmarked ?? [], by: r?.by ?? "", requested, urls, navigated: page.url() !== before }
+}
+
+/** Whether clicking control `i` of `page` changes the page outside its live regions, navigates, or sends a request,
+ *  within 400 ms (the fast look; ticket 589 adds the second one for a control that does none of these). */
+const isLive = async (page: Page, i: number) => {
+  // (no live region counts here: a change only there is left for the second look, which judges it)
+  const r = await look(page, 400, i, { regions: "all", outside: false, requested: false })
+  return r.changed || r.requested || r.navigated
 }
 
 /** A box on the page, in CSS pixels. */
@@ -320,6 +393,9 @@ export interface Walk {
   readonly probes: () => number
   /** How many pages the dead-control check has opened for its probes (ticket 572): one a read that probes. */
   readonly probePages: () => number
+  /** Ticket 589: the probe's navigation step's times so far, in ms: `waited` where the page had asked to leave, `none`
+   *  where it had not (one read each). */
+  readonly navigationSteps: () => { readonly waited: ReadonlyArray<number>; readonly none: ReadonlyArray<number> }
   /** The page's state as the assertions read it. */
   readonly state: () => Promise<PageState>
   /** Runs axe on the page as it is now; fails on a serious or critical violation. */
@@ -337,6 +413,12 @@ export interface WalkOptions {
   readonly servers?: Servers
   /** Test-only (ticket 572): `close` waits this long after writing its trace, so a case can time out while it closes. */
   readonly holdCloseMs?: number
+  /** Ticket 589: that a control the second look cannot judge (the page changed by itself while it watched, only in
+   *  live regions after the click) does not fail this walk, and why. Without it, "not judged" fails the walk. */
+  readonly notJudged?: string
+  /** Ticket 589: that elements the page changes by itself, outside every live region, do not fail this walk, and
+   *  why. Without it, the second look's watch fails the walk for each one it sees: a real page marks them. */
+  readonly selfChanging?: string
 }
 
 /** Starts the servers (unless given), opens the console's printed URL, and returns the walk. */
@@ -385,7 +467,9 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const proven = new Set<string>()
   const axed = new Set<string>()
 
-  let loads = 0, sent = 0, keys = 0
+  let loads = 0, sent = 0, keys = 0, secondLooks = 0, notJudgedCount = 0, secondLookMs = 0, leaves = 0
+  // (ticket 589: the navigation step's times, for a probe whose page asked to leave and for one whose page did not)
+  const left_: Array<number> = [], stayed: Array<number> = []
   context.on("request", (r) => { if (r.method() !== "GET" && r.method() !== "HEAD") sent++ })
   // (ticket 549: a control a fresh load of the address does not draw, a dialog's, is remembered with what that load
   //  depends on: the address, the writes sent from any page of the walk, localStorage and the cookie, which the probe
@@ -408,7 +492,26 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   // (what a tab keeps across its loads and a new page did not have: a probe's click must not reach the next probe.
   //  effect/ui's BrowserRouter keeps scroll positions in sessionStorage; with them kept, probe loads were cut)
   const forget = (probe: Page) => probe.evaluate(() => { try { sessionStorage.clear() } catch {} window.name = "" }).catch(() => undefined)
+  // (ticket 589: a click's navigation, asked for before the click settled, is waited for before the next load, so
+  //  neither load cuts the other. Bounded as a step; the load after it is never retried, decision 1294)
+  //  It is one read when the page asked for none: it never waits toward WAIT_MS for a load that will not come)
+  const left = (probe: Page) => step("the dead-control probe's click's navigation", async () => {
+    const t0 = performance.now()
+    // (a page just opened has had no click; on Firefox a read of it can fail, which reads as leaving below)
+    if (probe.url() === "about:blank") { stayed.push(performance.now() - t0); return }
+    const leaving = await probe.evaluate(() => (window as unknown as { __walkBusy?: { leaving: boolean } }).__walkBusy?.leaving === true)
+      .catch((e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (isLeavingError(m)) return true; throw e })
+    if (!leaving) { stayed.push(performance.now() - t0); return }
+    leaves++
+    await probe.waitForFunction(() => {
+      const b = (window as unknown as { __walkBusy?: { leaving: boolean } }).__walkBusy
+      return b !== undefined && !b.leaving && document.readyState === "complete"
+    }, undefined, { timeout: WAIT_MS, polling: 50 })
+    await quiet(probe)
+    left_.push(performance.now() - t0)
+  }, probe, WAIT_MS)
   const load = async (probe: Page) => {
+    await left(probe)
     await forget(probe)
     loads++
     await step("the dead-control probe's load", async () => {
@@ -416,16 +519,17 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
       await quiet(probe)
     }, probe, WAIT_MS)
   }
-  const dead = async (): Promise<ReadonlyArray<string>> => {
+  const dead = async (): Promise<{ readonly dead: ReadonlyArray<string>; readonly unjudged: ReadonlyArray<string>; readonly unmarked: ReadonlyArray<string> }> => {
+    const unmarked = new Set<string>()
     const found = (await controlsOf(page)).filter((c) => !proven.has(c.sig))
-    if (found.length === 0) return []
+    if (found.length === 0) return { dead: [], unjudged: [], unmarked: [] }
     const key = await loadKey()
-    const out: Array<string> = []
+    const out: Array<string> = [], unjudged: Array<string> = []
     const asked = found.filter((c) => {
       if (c.hash) { out.push(c.sig); return false }
       return unreached.get(c.sig) !== key
     })
-    if (asked.length === 0) return out
+    if (asked.length === 0) return { dead: out, unjudged, unmarked: [] }
     const probe = await context.newPage()
     probePages++
     try {
@@ -444,17 +548,49 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
         // (the click's document settled: what it started, a fetch and the navigation after it, is begun before the next load)
         await step("the dead-control probe's click settled", () => quiet(probe).catch(() => undefined), probe, WAIT_MS)
         if (live === undefined) { unreached.set(c.sig, key); continue } // (drawn by one load, not this one: left for later)
-        if (live) proven.add(c.sig)
-        else out.push(c.sig)
+        if (live) { proven.add(c.sig); continue }
+        // (ticket 589: nothing in 400 ms is not yet dead. A second look, on a fresh load: the page watched with no click,
+        //  for QUIET_WATCH_MS, then clicked, for SECOND_LOOK_MS at most, ending at the first change that counts)
+        secondLooks++
+        const t0 = performance.now()
+        await load(probe)
+        let seen: { readonly unmarked: ReadonlyArray<string>; readonly urls: ReadonlyArray<string> } = { unmarked: [], urls: [] }
+        const verdict = await step(`the dead-control probe's second look at ${c.sig}`, async () => {
+          const still = await look(probe, QUIET_WATCH_MS, undefined, { regions: [], outside: false, requested: false })
+          seen = still
+          if (still.navigated) return "not judged" as const
+          const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
+          if (there === undefined) return undefined
+          const after = await look(probe, SECOND_LOOK_MS, there.i, still)
+          if (after.changed || (after.requested && !still.requested) || after.navigated) {
+            // (what proved it, printed: a failed case shows it, a passed one keeps it quiet)
+            console.log(`[walk] second look: ${c.sig} live, by ${after.navigated ? "a navigation" : after.changed ? after.by : `a request to ${after.urls.join(", ")}`}`)
+            return "live" as const
+          }
+          // (a live region that changes by itself is marked as such: its changes are no one's effect. A change outside
+          //  every live region, or a request, that the page also makes by itself leaves the click not judged)
+          return after.noisy || (after.requested && still.requested) ? "not judged" as const : "dead" as const
+        }, probe, QUIET_WATCH_MS + SECOND_LOOK_MS + WAIT_MS)
+        await step("the dead-control probe's click settled", () => quiet(probe).catch(() => undefined), probe, WAIT_MS)
+        secondLookMs += performance.now() - t0
+        // (what the page changed by itself outside every live region: a real page marks it, unless the case says why not)
+        if (seen.unmarked.length > 0 && options.selfChanging === undefined) for (const u of seen.unmarked) unmarked.add(u)
+        if (verdict === undefined) { unreached.set(c.sig, key); continue }
+        if (verdict === "live") proven.add(c.sig)
+        else if (verdict === "dead") out.push(c.sig)
+        else {
+          notJudgedCount++
+          if (options.notJudged === undefined) unjudged.push(`${c.sig} (by itself, the page changed ${seen.unmarked.join(", ") || "no element outside its live regions"} and asked ${seen.urls.join(", ") || "nothing"})`)
+        }
       }
     } finally { await probe.close() }
-    return out
+    return { dead: out, unjudged, unmarked: [...unmarked] }
   }
   const state = async (): Promise<PageState> => ({
     url: page.url(),
     history: await page.evaluate(() => history.length),
     errors: [...errors],
-    dead: await dead(),
+    ...await dead(),
     dialogOpen: await page.evaluate(() => document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') !== null),
     writes: [...writes]
   })
@@ -476,7 +612,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     await step("the console drawn", () => page.locator("#console > *").first().waitFor({ timeout: WAIT_MS }), page, WAIT_MS)
     await settle(page)
     const first = await step("state", state, page, 0)
-    if (first.errors.length > 0 || first.dead.length > 0) throw new Error(`on load: ${judge("load", { ...first, errors: [] }, first).join("; ")}`)
+    if (first.errors.length > 0 || first.dead.length > 0 || (first.unjudged?.length ?? 0) > 0 || (first.unmarked?.length ?? 0) > 0) throw new Error(`on load: ${judge("load", { ...first, errors: [] }, first).join("; ")}`)
     await step("axe", axeIfNew, page, AXE_MS)
     return first
   }, page, 0)
@@ -511,11 +647,12 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   }
   return {
     servers, browser, context, page, press, state, axe, probes: () => loads, probePages: () => probePages,
+    navigationSteps: () => ({ waited: [...left_], none: [...stayed] }),
     close: async () => {
       // (ticket 572: each walk's probe loads and pages against its keys and its time, so a walk's probe cost is read
       //  from any run's log)
       // (`$SHEM_CONSOLE_WALK_PROBES`: a file each case's line is appended to, as vitest keeps a passed test's log quiet)
-      const line = `[walk] probe loads ${loads}, probe pages ${probePages}, keys ${keys}, ${Math.round(performance.now() - began)} ms: ${basename(expect.getState().testPath ?? "walk")} > ${expect.getState().currentTestName ?? "(hook)"}`
+      const line = `[walk] probe loads ${loads}, probe pages ${probePages}, keys ${keys}, second looks ${secondLooks} (${Math.round(secondLookMs)} ms), not judged ${notJudgedCount}, clicks' navigations waited ${leaves} (${Math.round(left_.reduce((a, b) => a + b, 0))} ms), steps over 100 ms with none ${stayed.filter((ms) => ms > 100).length}, ${Math.round(performance.now() - began)} ms: ${basename(expect.getState().testPath ?? "walk")} > ${expect.getState().currentTestName ?? "(hook)"}`
       console.log(line)
       if (process.env.SHEM_CONSOLE_WALK_PROBES) appendFileSync(process.env.SHEM_CONSOLE_WALK_PROBES, `${line}\n`)
       if (artifacts !== undefined) {

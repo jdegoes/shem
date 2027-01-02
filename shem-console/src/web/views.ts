@@ -679,7 +679,8 @@ export const WebConsole = Html.component(ConsoleLogic, {
           ? h.div.class("sb").children(
             h.span.class("sb-conn").children(bar.connection),
             bar.job === null ? null : h.span.class("job", `t-${bar.job.tone}`).children(bar.job.text, bar.job.cont === null ? "" : ` · ${bar.job.cont}`),
-            h.span.class("updated", bar.stale && "t-gold").children(bar.updated),
+            // (ticket 589: its age ticks by itself each second, so it is a timer, the live region it is; a timer is not announced)
+            h.span.attr("role", "timer").class("updated", bar.stale && "t-gold").children(bar.updated),
             model.note === null ? null : h.p.attr("title", model.note).class("note").children(model.note),
             h.ul.attrs({ "aria-label": F.keyHints }).class("keys", "hints").children(
               keys.map(([k, label]) => {
