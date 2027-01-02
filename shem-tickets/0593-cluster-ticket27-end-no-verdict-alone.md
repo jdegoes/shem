@@ -45,5 +45,5 @@ no verdict. At ρ 0.88 the band is wider than a factor of 2.
 ## Logs
 
 - The branch's npm test:
-  `/Users/john/.tmp/t127/rows/l554/cluster-test.log`.
-- Alone: `/Users/john/.tmp/t127/rows/l554/alone-ticket27-end.log`.
+  `/Users/john/.tmp/t127/evidence-593/suite-cluster-test.log`.
+- Alone: `/Users/john/.tmp/t127/evidence-593/alone-ticket27-end.log`.

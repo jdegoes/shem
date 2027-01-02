@@ -75,4 +75,4 @@ is not known: main passed its one run, under less lapsing.
 
 `/Users/john/.tmp/t127/evidence-592/`: `branch.log` (the failing alone
 run), `main.log`, `at-e78441795.log` and `at-8026f160c.log`. The suite's
-run is at `/Users/john/.tmp/t127/rows/l554/cluster-test.log`.
+run is at `/Users/john/.tmp/t127/evidence-592/suite-cluster-test.log`.
