@@ -1,15 +1,15 @@
 ---
 id: 615
 title: "Console: the artifacts plant keeps one walk's files of two on Intel"
-state: in-progress
+state: closed
 kind: bug
 area: [console, web]
 assignee: a35b1
 created: 2027-01-02
 updated: 2027-01-02
 decisions: [1296]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: t615b
 ---
 
 ## Problem
@@ -107,3 +107,16 @@ walk's files are lost.
   `--properties --changed`: unit (full budgets) 878, web timing, web
   on Firefox 155 (320 s), WebKit 155 (264 s), integration (full) 2,
   web on Cluster 3. Waits on the next CI run's Intel jobs.
+- 2027-01-02: CI run 53281771755 (Shem 8b02b73, which carries 615 and
+  the 589 follow-up), sent by the console lead: 15 of 16 jobs passed.
+  Intel Firefox (job 165010298368) and Intel WebKit (job
+  165010298444) passed, and each printed the same line:
+  `[artifacts plant] the timed-out case: TestTimeoutError: Test timed
+  out in 10000ms.; the case of two walks: Error: the case fails after
+  both walks closed`. Both planted reasons are the intended ones on
+  both Intel browsers: the case of two walks failed with its own
+  throw, inside its bound, not by a timeout. That reads as the old
+  60 s bound having been the cause, now covered by
+  `PLANT_TWO_WALKS_MS`. The one red job, properties-rest on Intel, was
+  the TUI frame budget (ticket 642), not this case. Every Done-when
+  item is met: closed.
