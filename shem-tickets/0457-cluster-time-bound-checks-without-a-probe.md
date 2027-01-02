@@ -1,15 +1,15 @@
 ---
 id: 457
 title: "Cluster: eight test files judge time bounds with no storage probe, so a slow disk reads as a bug"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
 assignee: agent-459
 created: 2026-12-31
 updated: 2027-01-01
 decisions: [430]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-459
 ---
 
 ## Problem
@@ -554,5 +554,11 @@ or not (a liveness failure).
   - New mutant `commit-on-loop-gap` (`commit-off-loop-mutants.mjs`, the
     commit on the loop, as `commit-on-loop-http`): caught by CO-2's
     gap claim ("as long as the hold"), with the same exact set.
-  - This ticket's list is done with this item, and pre-read's PR4
-    (the ninth item, a runner deadline) stays.
+- 2027-01-01: agent-459: closed. pre-read's PR4, the ninth item, was
+  already fixed by ticket 167 (72615d63f): PR4 says each commit and
+  read as it makes it (`# PR4 ...`), so the runner's 3 s silence
+  deadline measures one commit's stall, never the length of its 21
+  states on a saturated disk. No bound was raised. With CO-2 and SB-4's
+  Stalled half, every item on this ticket's list is fixed, each judged
+  by the storage's probe, by progress or by order, fail-first, with a
+  mutant of its claim.
