@@ -69,3 +69,9 @@ walk's files are lost.
 
 - 2027-01-02: filed by the console lead from CI job 164945572801. It
   goes to a35b1, who wrote 572 and 588, after ticket 589.
+- 2027-01-02: cross-linked with ticket 591 at the coordinator's
+  request. If the bound reading is confirmed, it is the same shape as
+  591's Done-when item that a test's limit covers the bounds of its
+  steps. 591's check then covers multi-walk planted cases. The
+  parent's assertion of each planted failure's reason stands on its
+  own, whatever the cause.

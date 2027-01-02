@@ -124,3 +124,10 @@ A real hang still fails, at most 8 times later.
   not a margin, and the Done-when item on test limits still holds.
   It is worth less now, though. Whoever takes it should first read
   the Intel times over a few runs after 572.
+- 2027-01-02: ticket 615 may be the same shape as this ticket's
+  Done-when item on test limits. A planted two-walk case with a 60 s
+  bound may have timed out in its second walk on Intel WebKit. If 615
+  confirms that, the unit check on test limits must cover planted
+  cases with more than one walk, not only single-walk ones. 615's
+  other half, a parent asserting why each planted case failed, stays
+  615's own.
