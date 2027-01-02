@@ -1,10 +1,10 @@
 ---
 id: 569
 title: "Console tests: the TUI's median start is over its 2 500 ms Intel budget once"
-state: open
+state: in-progress
 kind: bug
 area: [console, tui, tests, ci]
-assignee: unassigned
+assignee: console agent (console-start-569)
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
@@ -92,3 +92,31 @@ adds at start is found and named, not absorbed into a wider budget.
   - The serial per-type chain is older than 520. Against a remote
     server it costs one round trip per type, at start and at each
     reload. That's ticket 570, kept apart from this one.
+- 2027-01-02: step 1, by the console agent. The case is
+  `test/integration/start-chain.test.ts`. It runs `LoadActors` and
+  `ActorCounts` at once, as the start does, through the HTTP client
+  against a server that answers each listing after 40 ms and records
+  when each request began and ended. Over three types it asserts 6
+  round trips and a longest chain of 3, one listing per type for
+  each reader, with the two readers overlapping. Through the runner
+  (`--changed origin/main --tiers integration`), exit 0 on main
+  62f520677 and exit 0 on `a1cfbc215^` (83fa69e4a), 2 of 2 on each.
+  Both print `[569] round trips 6, longest chain 3`. 520 didn't
+  lengthen the chain, so there's no fail-first fix here. Reading the
+  types concurrently stays with ticket 570, which will change the
+  chain this case asserts.
+- 2027-01-02: step 2. The timing test now logs each start's phases,
+  measured from spawn: the first byte written (bun, the modules and
+  the renderer), the list's header drawn, and the list's first row.
+  `--properties --tiers "tui timing"`, five starts each, exit 0 on
+  both sides. On main: first byte 324, 319, 315, 311, 311 (median
+  315); header median 361; first row 368, 365, 365, 360, 358 (median
+  365). On `a1cfbc215^`: first byte median 322; header median 366;
+  first row 398, 372, 363, 371, 356 (median 371). Nothing added time
+  to the first frame. About 86% of a start is reaching the first
+  byte, before any request. On this machine the list's read is about
+  4 ms.
+- 2027-01-02: step 3 waits on CI. The Console runs after 3fc11ec
+  (53222955450, 53225716156, 53226441628 and 53226642003) were
+  cancelled, and 53227006149 (c7d786b) is still running. The ticket
+  stays in progress until three runs' Intel medians are in this Log.
