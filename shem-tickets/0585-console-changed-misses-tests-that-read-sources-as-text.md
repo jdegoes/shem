@@ -7,7 +7,7 @@ area: [console, test]
 assignee: unassigned
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
+decisions: [1208]
 resolution: null
 closed_by: null
 ---
@@ -46,19 +46,22 @@ is for this ticket to find. Each one goes in the Log.
 
 ## Expected
 
-A change under `src/` runs every test that reads `src/` as text, the
-same way `SPAWN_REACH` adds the spawners. The list of those tests is
-found from the tests themselves, for example every test file that
-reads a path under `src`, not kept by hand, so a new source-scanning
-test is covered without an edit.
+Decision 1208 (provisional): a change under `src/` or `test/unit/`
+runs the whole unit tier, about 8 s, instead of the unit files related
+by imports. A test that reads files as text, today's or a future one,
+then can't be missed, and nothing models which tests do. Import-based
+selection stays for the integration, system, TUI and parity tiers,
+where it saves minutes.
 
 ## Done when
 
 - Fail-first, on main: a `test/unit/changed.test.ts` case plans
   `--changed` for a change to `src/core/screens.ts` alone and asserts
-  that `copy.test.ts`, `literals.test.ts` and `package-boundary.test.ts`
-  are in the unit tier's files. It fails on main.
-- The runner adds them, with a `[run] changed:` line naming why.
+  that the unit tier runs whole (`files: null`). A second case does the
+  same for a change to one `test/unit/` file. Both fail on main.
+- The runner runs the whole unit tier for those changes, with a
+  `[run] changed:` line saying why. The other tiers' selection is
+  unchanged, and the existing `changed.test.ts` cases for them pass.
 - The changed test and unit pass through the runner
   (`--changed origin/main`). Then `--properties --changed origin/main`.
 - The console's README section on `--changed` says so.
@@ -71,3 +74,8 @@ test is covered without an edit.
   ticket is the gap that let 560 land red. The cause was read from
   560's runner output and the tests' code, not yet run. Planned
   for ticket 560's agent, after 528.
+- 2027-01-02: the coordinator set the fix: run the whole unit tier on
+  any `src/` or `test/unit/` change, not a model of which tests read
+  sources as text (decision 1208). Expected and Done when are
+  rewritten to that. The coordinator also runs the console's unit tier
+  on each landed main from now on.
