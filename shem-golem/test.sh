@@ -265,6 +265,8 @@ if part setup; then
   # every server mutant of scripts/receipt-retention-mutants.mjs still applies (its line found once in its file): one
   # that no longer does is found here, not when a suite's mutant phase reaches it
   node scripts/receipt-retention-mutants.mjs --check || exit 1
+  # (a mutant judged only over a control that passed, ticket 625)
+  node scripts/receipt-retention-mutants.mjs --judge-self-test || exit 1
   # and those of scripts/input-bound-mutants.mjs (ticket 111)
   node scripts/input-bound-mutants.mjs --check || exit 1
   # and that of scripts/crash-report-mutants.mjs (ticket 173), in core's build

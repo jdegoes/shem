@@ -5363,6 +5363,17 @@ A server mutant is never applied to the package in place (ticket 329).
 such as a deploy and a check, in a private copy of the package under the
 system's temp folder that holds the edit (core's `runOnCopy`). A run
 killed midway leaves the package's source as it was.
+A mutant's run is judged by
+`--judge <mutant> <log> --control <control-log>`, only once its control,
+the unmutated run of the same part, passed its check: over a control
+that failed, was skipped or has no line for the check, the mutant has
+no verdict (exit 2), whatever its own run says, as in core's shared
+`runBatch` (ticket 625). `--judge-self-test`, in the setup part,
+checks that on fixed logs, with its mutant `judge-ignores-control`.
+`scripts/crash-report-mutants.mjs` and `scripts/input-bound-mutants.mjs`
+judge the same way, each `--judge` requiring `--control`, through core's
+`controlVerdict`; core's mutant-check flags a batch that judges
+without its control's verdict.
 
 DR-6 to DR-12 check the closing gates. A function call's worker is
 pooled and never deleted (decision 598): DR-6 to DR-9 read the call's

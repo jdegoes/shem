@@ -83,11 +83,12 @@ const failure = (out, name) => {
   for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) block.push(lines[i])
   return block.join("\n")
 }
+let controlPassed = false
 const control = runOn("control", [])
 const verdicts = (out) => out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")
 if (control.harness !== undefined) { say(`not ok - input-bound-mutants: control: harness error: ${control.harness}`); harness = true }
 else if (/^not ok - /m.test(control.out) || !/^ok - IBCF5 /m.test(control.out)) { say(`not ok - input-bound-mutants: control: input-bound.mjs unmutated did not pass\n${verdicts(control.out)}`); wrong = true }
-else say("ok - input-bound-mutants: control passes input-bound.mjs")
+else { controlPassed = true; say("ok - input-bound-mutants: control passes input-bound.mjs") }
 for (const m of mutants) {
   const r = runOn(m.name, m.edits, m.check)
   if (r.harness !== undefined) { say(`not ok - input-bound-mutant ${m.name}: harness error: ${r.harness}`); harness = true; continue }
@@ -97,7 +98,7 @@ for (const m of mutants) {
   else if (!m.expect.test(f)) { say(`not ok - input-bound-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else {
     // (a mutant's run is its check alone, IB_ONLY, and the control every check: its set is the checks it said `not ok` for)
-    const j = sets.judge(m, "", r.out)
+    const j = sets.judge(m, "", r.out, undefined, controlPassed)
     if (j.wrong) wrong = true
     say(`${j.wrong ? "not ok" : "ok"} - input-bound-mutant ${m.name}: caught by ${m.check}${j.note}`)
     if (j.paste !== undefined) say(j.paste)

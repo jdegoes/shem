@@ -284,10 +284,12 @@
 //   (`exact`): same-key.mjs's GSK4 (the window of 2 not kept, the evicted key heard again), GSK9 both ways (an end
 //   of more than 256 bytes kept, not "ran") and GSK10 (an actor's request first sent below the watermark run).
 //   node scripts/receipt-retention-mutants.mjs <mutant> -- <command ...>   runs the command in a copy with it applied
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { spawnSync } from "node:child_process"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import { applied, checkEdits, runOnCopy } from "../../shem/test/mutant-run.mjs"
+import { applied, checkEdits, controlVerdict, runOnCopy } from "../../shem/test/mutant-run.mjs"
 
 const MUTANTS = {
   "inbox-moved-empty": ["    snapshot: Snapshot.ref<InboxState>()", "    snapshot: Snapshot.strategy({ save: (r: any) => Ref.get(r), restore: (x: any) => Ref.make({ ...x, elements: [], end: undefined, kept: undefined, keptUntil: undefined } as InboxState) }) as never"],
@@ -669,10 +671,12 @@ if (name === "--check") {
   console.log(`ok - receipt-retention-mutants: each of the ${Object.keys(MUTANTS).length} server mutants applies once`)
   process.exit(0)
 }
-// (`--judge <mutant> <log>`: the mutant's run judged by its own check's words; `--judge-control <mutant> <log>`: the
-// unmutated run of the same part, whose check must pass, else no verdict of that part counts. Exits 0 caught (or the
-// control passed), 1 not caught, 2 a harness error: no result line, a skip, no expected words, or the check failing
-// unmutated)
+// (`--judge <mutant> <log> --control <control-log>`: the mutant's run judged by its own check's words, only once its
+// control, the unmutated run of the same part, is judged passing: a control that failed, was skipped or has no line for
+// the check leaves the mutant no verdict, whatever its run says (ticket 625: a mutant was counted caught over a control
+// that failed with the mutant's own words). `--judge-control <mutant> <log>`: the control alone. Exits 0 caught (or the
+// control passed), 1 not caught, 2 a harness error: no control given, the control not passing, no result line, a skip,
+// or no expected words)
 // (`--record <mutant> <log>`: the exact set a run's log shows, every check it failed but per-part, to write into the
 // mutant's JUDGED entry with the log's path once the run is judged by hand)
 if (name === "--record") {
@@ -682,15 +686,62 @@ if (name === "--record") {
   console.log(`exact: ${JSON.stringify(names)}, recorded: ${JSON.stringify(logPath)}`)
   process.exit(0)
 }
+// (`--judge-self-test`: the judge on fixed logs, offline, in test.sh's setup part (ticket 625): a mutant's run that
+// fails with its check's words is caught over a passing control, and has no verdict (exit 2) over a control that failed
+// with the same words, over one with no line for the check, and with no control given. With its mutant
+// `judge-ignores-control` (the control's verdict not read, as before 625), run on a copy of this script beside it, the
+// failing control's case must fail)
+if (name === "--judge-self-test") {
+  const dir = mkdtempSync(join(tmpdir(), "judge-self-test-"))
+  const here = fileURLToPath(import.meta.url)
+  const log = (n, text) => { const f = join(dir, n); writeFileSync(f, text); return f }
+  const check = "LS-1 a router that stalls", words = "fenced as of 3 ms after its caller's last poll"
+  const mutantRun = log("mutant.log", `ok - LS-0 before\nnot ok - ${check}: ${words}\n`)
+  const controls = { passing: log("passing.log", `ok - ${check}\n`), failing: log("failing.log", `not ok - ${check}: ${words}\n`), silent: log("silent.log", "ok - LS-0 before\n") }
+  const cases = [
+    ["caught over a passing control", ["--control", controls.passing], 0, "ok - fence-late caught by LS-1"],
+    ["no verdict over a failing control", ["--control", controls.failing], 2, "no verdict: its control did not pass"],
+    ["no verdict over a control with no line for the check", ["--control", controls.silent], 2, "no verdict: its control did not pass"],
+    ["no verdict with no control given", [], 2, "usage: --judge <mutant> <log> --control <control-log>"],
+  ]
+  const judgedBy = (script) => cases.map(([what, more, code, said]) => {
+    const r = spawnSync(process.execPath, [script, "--judge", "fence-late", mutantRun, ...more], { encoding: "utf8" })
+    const out = `${r.stdout}${r.stderr}`
+    return r.status === code && out.includes(said) ? null : `${what}: exit ${r.status}, not ${code} saying "${said}": ${out.trim().slice(0, 200)}`
+  })
+  let bad = 0
+  judgedBy(here).forEach((why, i) => { if (why !== null) bad++; console.log(why === null ? `ok - judge-self-test: ${cases[i][0]}` : `not ok - judge-self-test: ${why}`) })
+  const copy = join(dirname(here), `.judge-self-test-${process.pid}.mjs`)
+  try {
+    const made = applied(readFileSync(here, "utf8"), [[["  if (unjudged", "!== null) {"].join(" "), ["  if (false && unjudged", "!== null) {"].join(" ")]])
+    if (made.why !== undefined) { bad++; console.log(`not ok - judge-self-test mutant judge-ignores-control: its line is ${made.why}`) }
+    else {
+      writeFileSync(copy, made.text)
+      const caught = judgedBy(copy)[1] !== null
+      if (!caught) bad++
+      console.log(caught ? "ok - judge-self-test mutant judge-ignores-control caught: a failing control's case fails" : "not ok - judge-self-test mutant judge-ignores-control: not caught")
+    }
+  } finally { rmSync(copy, { force: true }); rmSync(dir, { recursive: true, force: true }) }
+  process.exit(bad === 0 ? 0 : 1)
+}
 if (name === "--judge" || name === "--judge-control") {
-  const [mutant, logPath] = process.argv.slice(3)
+  const [mutant, logPath, flag, controlPath] = process.argv.slice(3)
   const j = JUDGED[mutant]
-  if (j === undefined || logPath === undefined) { console.error(`usage: ${name} <mutant> <log>; mutants: ${Object.keys(JUDGED).join(", ")}`); process.exit(2) }
-  const v = verdictOf(readFileSync(logPath, "utf8"), j.check)
-  if (name === "--judge-control") {
-    if (v.status === "ok") { console.log(`ok - control for ${mutant}: ${j.check} passes unmutated`); process.exit(0) }
-    console.log(`not ok - control for ${mutant}: HARNESS ERROR, ${j.check} ${v.status === "not-ok" ? `failed unmutated: ${v.text.slice(0, 400)}` : v.text}`); process.exit(2)
+  const usage = name === "--judge" ? "--judge <mutant> <log> --control <control-log>" : "--judge-control <mutant> <log>"
+  if (j === undefined || logPath === undefined || (name === "--judge" && (flag !== "--control" || controlPath === undefined))) { console.error(`usage: ${usage}; mutants: ${Object.keys(JUDGED).join(", ")}`); process.exit(2) }
+  /** The control's verdict: null when it passed, else the line that says why no verdict of its part counts. */
+  const controlFails = (path) => {
+    const text = readFileSync(path, "utf8"), c = verdictOf(text, j.check)
+    return controlVerdict(text, j.check) === null && c.status === "ok" ? null : `not ok - control for ${mutant}: HARNESS ERROR, ${j.check} ${c.status === "not-ok" ? `failed unmutated: ${c.text.slice(0, 400)}` : c.text}`
   }
+  if (name === "--judge-control") {
+    const why = controlFails(logPath)
+    if (why === null) { console.log(`ok - control for ${mutant}: ${j.check} passes unmutated`); process.exit(0) }
+    console.log(why); process.exit(2)
+  }
+  const unjudged = controlFails(controlPath)
+  if (unjudged !== null) { console.log(unjudged); console.log(`not ok - ${mutant}: HARNESS ERROR, no verdict: its control did not pass`); process.exit(2) }
+  const v = verdictOf(readFileSync(logPath, "utf8"), j.check)
   if (j.expect === undefined) { console.log(`not ok - ${mutant}: HARNESS ERROR, ${j.check} has no words of its own for this defect yet; no verdict`); process.exit(2) }
   if (v.status === "harness") { console.log(`not ok - ${mutant}: HARNESS ERROR, ${v.text}`); process.exit(2) }
   const cut = v.status === "not-ok" ? (j.harness ?? []).find((h) => v.text.includes(h)) : undefined

@@ -1,0 +1,116 @@
+ok - an edit not found is refused, naming the mutant and the file
+ok - an edit found twice is refused, saying how many times
+ok - a file that does not exist is refused, naming it
+ok - a dist file missing says to build the package
+ok - an edit that applies only once the one before it is made applies
+ok - a batch's own file, and edits naming their files, are read where they name
+ok - edits that name no file are refused
+ok - applied makes the edit, as a run does
+ok - applied puts `to` in as it is: no `$&`, `$1` or `$$` read as a pattern
+ok - --check reads a runBatch batch's [file, from, to] edits where they name, and a `$&` in `to` as it is
+ok - its run makes them alike: each edit of the [file, from, to] mutant in its own file, the `$&` put in as it is, each caught by its words
+ok - a batch with a mutant without an exact set is refused under a run, naming the batch and that mutant, not the one with a set nor the self-test
+ok - a batch with a mutant without an exact set is refused under --check, naming the batch and that mutant, not the one with a set nor the self-test
+ok - a batch with a mutant without an exact set is refused under --check-expect, naming the batch and that mutant, not the one with a set nor the self-test
+ok - --record-sets runs it: the mutant without a set is reported recorded, not exact, its set printed to paste, and the batch fails
+ok - a batch with a runner of its own is refused through exactSets, naming the batch and its mutant without a set
+ok - its judge: a run failing exactly its set is exact; one failing a check outside it is wrong, with the set to paste
+ok - --check-sets: the rule alone, a batch with every set passing it and one without refused
+ok - --record-sets: the mutant without a set is judged by its words, its set printed to paste, and end() fails the batch
+ok - mutant drops-the-refusal caught: the batch without a set passes --check-expect
+ok - mutant drops-the-refusal caught: a batch with a runner of its own, without a set, is not refused
+ok - a mutant whose outcome is a harness error has no set and is not refused; it passes as a harness error, and fails the batch otherwise
+ok - mutant outcome-unjudged caught: a mutant declared a harness error passes though its check failed in its words
+ok - a mutant whose check gives a no-verdict is said NO VERDICT, neither caught nor missed, and fails the batch
+ok - mutant no-verdict-unsaid caught: a no-verdict is said a miss, not caught
+ok - a failing runBatch batch names its log folder in SHEM_KEPT_LIST, so the runner keeps it; a passing one names none
+ok - mutant logs-unkept caught: a failing batch's logs are named in no kept list
+ok - two batches side by side in one package: the runBatch batch ends first, and the other's copy is untouched
+ok - mutant finish-removes-shared-root caught: the other batch's copy was removed under it
+ok - a copy keeps its place among its siblings: ../../shem/test/lock.mjs resolves from it, and its node_modules is its own folder of links
+ok - mutant no-siblings caught: ../../shem/test/lock.mjs not found from the copy
+ok - a live mutant's command runs in a private copy holding its edit, the package's file never edited, its status returned
+ok - mutant edits-in-place caught: the package's own file was edited
+not ok - every mutant batch in code/ (97) answers --check through the shared check and counts no edit itself
+  shem-cloudflare/test/attach-bound-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/evict-cut-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/input-bound-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/same-key-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/ticket147-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/ticket425-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-cloudflare/test/trigger-at-first-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-golem/scripts/crash-report-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-golem/scripts/input-bound-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+  shem-golem/scripts/receipt-retention-mutants.mjs: it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)
+ok - the scan flags a batch with neither runBatch nor checkEdits
+ok - the scan flags a batch with a runner of its own that keeps no exact-set rule (ticket 480)
+ok - the exemption is Golem's three batches alone, each in code/ (ticket 481)
+ok - the scan flags a batch the runner runs that keeps a log folder through neither runBatch nor keepLogs (ticket 553)
+ok - the scan flags a batch that counts an edit itself
+ok - the scan flags a per-log judge that reads no control (Golem's before 625)
+ok - the scan flags a judge not told its control's verdict (Cloudflare's before 625), and passes one told it
+ok - controlVerdict passes a control with an ok line for the check and no not ok, and refuses one that failed, has no line, or names no check
+ok - exactSets' judge gives a verdict only when told its control passed: untold or told it failed, no verdict (wrong, HARNESS ERROR)
+ok - self-test missing-dist: a batch whose import of its package's unbuilt dist fails gives no verdict, naming the package to build
+not ok - shem-cluster/test/output-gate-mutants.mjs --check-sets: NO VERDICT, shem-cluster is not built (shem-cluster/dist/test/cu-bounds.js missing): npm run build in code/shem-cluster, then run this again
+ok - every mutant batch in code/ but Golem's three (ticket 481) has an exact set on record for each of its mutants (--check-sets)
+not ok - shem/test/adversarial79-mutants.mjs --check: each of its mutants' edits applies once
+  ok - adversarial79: the check-name matcher keeps its cases, and each of 2 mutants' expectations can match its check's judged words | not ok - adversarial79: mutant burst-clock-unread: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - adversarial79: mutant self-test-wrong-target: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/attach-bound-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - attach-bound: mutant leave-interrupts: dist/src/shem/internal/forms.js: no such file (is the package built?) | not ok - attach-bound: mutant no-reattach: dist/src/shem/Http.js: no such file (is the package built?) | not ok - attach-bound: mutant resend-all: dist/src/shem/Http.js: no such file (is the package built?)
+not ok - shem/test/backpressure-cycle-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - backpressure-cycle: mutant dead-end-as-cycle: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - backpressure-cycle: mutant run-as-party: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - backpressure-cycle: mutant self-test-dead-end: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/call-table-host-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - call-table-host: mutant implementation-turn-key-scoped: dist/src/shem/internal/host.js: no such file (is the package built?) | not ok - call-table-host: mutant request-key-without-method: dist/src/shem/internal/host.js: no such file (is the package built?) | not ok - call-table-host: mutant self-test-retry-resend: dist/src/shem/internal/host.js: no such file (is the package built?)
+not ok - shem/test/cli-restart-mutants.mjs --check: each of its mutants' edits applies once
+  ok - cli-restart: the check-name matcher keeps its cases, and each of 2 mutants' expectations can match its check's judged words | not ok - cli-restart: mutant gate-opened-first: dist/test/cli-restart.js: no such file (is the package built?) | not ok - cli-restart: mutant self-test-wrong-check: dist/test/cli-restart.js: no such file (is the package built?)
+not ok - shem/test/cli-warnings-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - cli-warnings mutants: mutant warnings-unhandled: dist/src/shem/cli/root.js: no such file (is the package built?) | not ok - cli-warnings mutants: mutant node-printing-kept: dist/src/shem/cli/errors.js: no such file (is the package built?)
+not ok - shem/test/compose-order-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - compose-order mutants: mutant c4-near-fails-first: dist/test/compose-more.js: no such file (is the package built?) | not ok - compose-order mutants: mutant c5-zr-near-fails-first: dist/test/compose-more.js: no such file (is the package built?) | not ok - compose-order mutants: mutant self-test-map: dist/test/compose-more.js: no such file (is the package built?)
+not ok - shem/test/crash-report-mutants.mjs --check: each of its mutants' edits applies once
+  ok - crash-report: the check-name matcher keeps its cases, and each of 2 mutants' expectations can match its check's judged words | not ok - crash-report: mutant bare-crash-report: dist/src/shem/internal/execute.js: no such file (is the package built?) | not ok - crash-report: mutant self-test-wrong-target: dist/src/shem/internal/execute.js: no such file (is the package built?)
+not ok - shem/test/end-status-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - end-status: mutant normalize-drops-all: dist/src/shem/cli/check.js: no such file (is the package built?) | not ok - end-status: mutant mcp-logs-stdout: dist/src/shem/cli/errors.js: no such file (is the package built?) | not ok - end-status: mutant self-test-wrong-target: dist/src/shem/internal/end-status.js: no such file (is the package built?)
+not ok - shem/test/events-keepalive-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - events-keepalive: mutant cli-takes-blanks: dist/src/shem/cli/events.js: no such file (is the package built?) | not ok - events-keepalive: mutant mcp-takes-blanks: dist/src/shem/cli/mcp.js: no such file (is the package built?) | not ok - events-keepalive: mutant self-test-comment: dist/src/shem/Http.js: no such file (is the package built?)
+not ok - shem/test/function-table-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - function-table: mutant interrupted-end-unrecorded: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - function-table: mutant caller-left-recorded: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - function-table: mutant self-test-refused-start: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/handler-runs-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - handler-runs: mutant recomputed: dist/src/shem/internal/implement.js: no such file (is the package built?) | not ok - handler-runs: mutant outputs-recomputed: dist/src/shem/internal/implement.js: no such file (is the package built?) | not ok - handler-runs: mutant self-test-defect-words: dist/src/shem/internal/implement.js: no such file (is the package built?)
+not ok - shem/test/harness-spend-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - harness-spend: mutant every-method: dist/src/shem/Harness.js: no such file (is the package built?) | not ok - harness-spend: mutant steps-unread: dist/src/shem/Harness.js: no such file (is the package built?) | not ok - harness-spend: mutant self-test-text-separator: dist/src/shem/cli/inspect.js: no such file (is the package built?)
+not ok - shem/test/history-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - history: mutant calls-control-listed: dist/src/shem/internal/history.js: no such file (is the package built?) | not ok - history: mutant history-protocol-misread: dist/src/shem/internal/history.js: no such file (is the package built?) | not ok - history: mutant self-test-wrong-target: dist/src/shem/internal/history.js: no such file (is the package built?)
+not ok - shem/test/hop-by-hop-mutants.mjs --check: each of its mutants' edits applies once
+  ok - hop-by-hop: the check-name matcher keeps its cases, and each of 1 mutants' expectations can match its check's judged words | not ok - hop-by-hop: mutant hops-passed-on: dist/src/shem/internal/hop-by-hop.js: no such file (is the package built?)
+not ok - shem/test/idle-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - idle: mutant busy-let-go: dist/src/shem/internal/host.js: no such file (is the package built?) | not ok - idle: mutant memory-not-kept: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - idle: mutant self-test-wrong-target: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/input-bound-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - input-bound: mutant body-unbounded: dist/src/shem/Http.js: no such file (is the package built?) | not ok - input-bound: mutant read-never-wakes: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - input-bound: mutant self-test-stream-end: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/keep-alive-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - keep-alive: mutant destroy-at-once: dist/src/shem/internal/keep-alive.js: no such file (is the package built?) | not ok - keep-alive: mutant never-closed: dist/src/shem/internal/keep-alive.js: no such file (is the package built?) | not ok - keep-alive: mutant self-test-plain-server: dist/test/keep-alive.js: no such file (is the package built?)
+not ok - shem/test/kept-services-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - kept-services mutants: mutant caller-context-restored: dist/src/shem/internal/launch.js: no such file (is the package built?) | not ok - kept-services mutants: mutant host-actors-dropped: dist/src/shem/internal/launch.js: no such file (is the package built?)
+not ok - shem/test/long-fetch-bun-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - long-fetch-bun: mutant bun-timeout-kept: dist/src/shem/internal/fetch.js: no such file (is the package built?) | not ok - long-fetch-bun: mutant other-given-dispatcher: dist/src/shem/internal/fetch.js: no such file (is the package built?) | not ok - long-fetch-bun: mutant self-test-comment: dist/src/shem/internal/fetch.js: no such file (is the package built?)
+not ok - shem/test/long-fetch-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - long-fetch: mutant cli-plain-fetch: dist/src/shem/cli/transport.js: no such file (is the package built?) | not ok - long-fetch: mutant node-entry-plain-fetch: dist/src/shem/node.js: no such file (is the package built?) | not ok - long-fetch: mutant self-test-comment: dist/src/shem/cli/versions.js: no such file (is the package built?)
+not ok - shem/test/reset-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - reset: mutant reset-a-defect: dist/src/shem/Http.js: no such file (is the package built?) | not ok - reset: mutant calls-resent: dist/src/shem/Http.js: no such file (is the package built?) | not ok - reset: mutant self-test-wrong-target: dist/src/shem/Http.js: no such file (is the package built?)
+not ok - shem/test/same-key-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - same-key: mutant router-trigger-unmarked: dist/src/shem/Http.js: no such file (is the package built?) | not ok - same-key: mutant client-trigger-unmarked: dist/src/shem/Http.js: no such file (is the package built?) | not ok - same-key: mutant self-test-refuse-untold: dist/src/shem/internal/host.js: no such file (is the package built?)
+not ok - shem/test/self-attach-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - self-attach mutants: mutant callee-sees-callers-run: dist/src/shem/internal/launch.js: no such file (is the package built?) | not ok - self-attach mutants: mutant remote-around-table: dist/src/shem/internal/execute.js: no such file (is the package built?) | not ok - self-attach mutants: mutant self-test-live-ignored: dist/src/shem/internal/execute.js: no such file (is the package built?)
+not ok - shem/test/sqlite-store-shared-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - sqlite-store-shared: mutant store-not-closed: dist/src/shem/internal/launch.js: no such file (is the package built?) | not ok - sqlite-store-shared: mutant late-use-unguarded: dist/src/shem/internal/launch.js: no such file (is the package built?) | not ok - sqlite-store-shared: mutant reads-stale-snapshot: dist/src/shem/internal/launch.js: no such file (is the package built?)
+not ok - shem/test/ticket147-mutants.mjs --check: each of its mutants' edits applies once
+  ok - ticket147: the check-name matcher keeps its cases, and each of 2 mutants' expectations can match its check's judged words | not ok - ticket147: mutant port-forgotten: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - ticket147: mutant self-test-wrong-target: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/ticket425-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - ticket425: mutant stop-returns-early: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - ticket425: mutant unreported: dist/src/shem/internal/local.js: no such file (is the package built?) | not ok - ticket425: mutant self-test-wrong-target: dist/src/shem/internal/local.js: no such file (is the package built?)
+not ok - shem/test/type-modes-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - type-modes: mutant hosted-unchecked: dist/src/shem/Http.js: no such file (is the package built?) | not ok - type-modes: mutant cli-unindented: dist/src/shem/cli/modes.js: no such file (is the package built?) | not ok - type-modes: mutant self-test-methods-message: dist/src/shem/cli/methods.js: no such file (is the package built?)
+not ok - shem/test/type-permissions-mutants.mjs --check: each of its mutants' edits applies once
+  not ok - type-permissions: mutant nested-unvisited: dist/src/shem/internal/launch.js: no such file (is the package built?) | not ok - type-permissions: mutant hosted-unchecked: dist/src/shem/Http.js: no such file (is the package built?) | not ok - type-permissions: mutant self-test-mode-kinds: dist/src/shem/internal/statics.js: no such file (is the package built?)
+not ok - shem/test/via-mutants.mjs --check: each of its mutants' edits applies once
+  ok - via: the check-name matcher keeps its cases, and each of 2 mutants' expectations can match its check's judged words | not ok - via: mutant via-dropped: dist/src/shem/internal/unavailable.js: no such file (is the package built?) | not ok - via: mutant self-test-wrong-target: dist/src/shem/internal/unavailable.js: no such file (is the package built?)

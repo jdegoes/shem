@@ -65,10 +65,11 @@ const failure = (out, name) => {
   for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) block.push(lines[i])
   return block.join("\n")
 }
+let controlPassed = false
 const control = runOn("control", [])
 if (control.harness !== undefined) { say(`not ok - ticket147-mutants: control: harness error: ${control.harness}`); harness = true }
 else if (/^not ok - /m.test(control.out) || !/^ok - T147-CF1 /m.test(control.out)) { say(`not ok - ticket147-mutants: control: ticket147.mjs unmutated did not pass\n${control.out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")}`); wrong = true }
-else say("ok - ticket147-mutants: control passes ticket147.mjs")
+else { controlPassed = true; say("ok - ticket147-mutants: control passes ticket147.mjs") }
 for (const m of mutants) {
   const r = runOn(m.name, m.edits)
   if (r.harness !== undefined) { say(`not ok - ticket147-mutant ${m.name}: harness error: ${r.harness}`); harness = true; continue }
@@ -77,7 +78,7 @@ for (const m of mutants) {
   else if (f === undefined) { say(`not ok - ticket147-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!m.expect.test(f)) { say(`not ok - ticket147-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else {
-    const j = sets.judge(m, control.out, r.out)
+    const j = sets.judge(m, control.out, r.out, undefined, controlPassed)
     if (j.wrong) wrong = true
     say(`${j.wrong ? "not ok" : "ok"} - ticket147-mutant ${m.name}: caught by ${m.check}${j.note}`)
     if (j.paste !== undefined) say(j.paste)

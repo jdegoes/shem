@@ -25,13 +25,19 @@
 //     links; mutant "no siblings" is caught;
 //   - a live mutant's command (`runOnCopy`, Golem's batches) runs in a private copy holding its edit, the package's
 //     file never edited; mutant "edits in place" is caught.
+//   - a mutant is judged only over a control that passed (ticket 625): `controlVerdict` passes a control with an ok
+//     line for the check and no `not ok`, and refuses one that failed, has no line, or names no check; `exactSets`'
+//     judge gives no verdict (wrong, HARNESS ERROR) unless told its control passed; every batch that judges outside
+//     `runBatch` asks `controlVerdict` or passes each judge its control's verdict (five arguments); the scan's plants
+//     (a per-log judge reading no control, a four-argument judge) are flagged. Before 625, Golem's three per-log
+//     judges read no control, and Cloudflare's seven judged over a failed one, the scan having no rule for it.
 // Prints `ok - <name>` or `not ok - <name>`; exits 1 on any failure.
 import { spawn, spawnSync } from "node:child_process"
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { applied, editFailures, runBatch } from "./mutant-run.mjs"
+import { applied, controlVerdict, editFailures, exactSets, runBatch } from "./mutant-run.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const code = join(root, "..")
@@ -139,8 +145,8 @@ try {
       const sets = es({ title: "own-toy", mutants: [{ name: "a" }, { name: "b", exact: ["C2"] }, { name: "s", selfTest: true }], exact: { a: ["C1"] } })
       const none = es({ title: "own-none", mutants: [{ name: "n" }], exact: {} })
       const control = "ok - C1: one\nok - C2: two\nok - C3: three\n"
-      return { refused: none.refused, only: none.only, toyOnly: sets.only, lines, a: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\nok - C3: three\n"),
-        aWide: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\n"), none: none.judge({ name: "n" }, control, "not ok - C3: x\n"), end: none.end(), endA: sets.end() }
+      return { refused: none.refused, only: none.only, toyOnly: sets.only, lines, a: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\nok - C3: three\n", undefined, true),
+        aWide: sets.judge({ name: "a" }, control, "not ok - C1: broke\nok - C2: two\n", undefined, true), none: none.judge({ name: "n" }, control, "not ok - C3: x\n", undefined, true), end: none.end(), endA: sets.end() }
     } finally { console.log = log; process.argv = saved }
   }
   const o = await ownToy(here, [])
@@ -474,9 +480,25 @@ for (const p of readdirSync(code)) {
 // (Golem's three batches judge exact sets of their own and accept null until ticket 481 records their sets: the one
 // exemption from the rule, ending when 481 closes, coordinator 2026-12-31)
 const EXEMPT_481 = ["shem-golem/scripts/crash-report-mutants.mjs", "shem-golem/scripts/input-bound-mutants.mjs", "shem-golem/scripts/receipt-retention-mutants.mjs"]
+/** Whether each `exactSets` judge call in `text` passes its control's verdict, its fifth argument (ticket 625). */
+const judgesTold = (text) => {
+  const calls = [...text.matchAll(/\.judge\(/g)].map((m) => {
+    let depth = 0, commas = 0
+    for (let i = m.index + m[0].length - 1; i < text.length; i++) {
+      const c = text[i]
+      if (c === "(" || c === "[" || c === "{") depth++
+      else if (c === ")" || c === "]" || c === "}") { if (--depth === 0) break }
+      else if (c === "," && depth === 1) commas++
+    }
+    return commas
+  })
+  return calls.length > 0 && calls.every((n) => n >= 4)
+}
 /** A batch's findings: empty when it answers `--check` through the shared check, keeps the exact-set rule (runBatch,
- *  or exactSetsOrExit: ticket 480) and counts no edit itself. */
+ *  or exactSetsOrExit: ticket 480), judges only over a control that passed (runBatch, `controlVerdict`, or a judge told
+ *  its control's verdict: ticket 625) and counts no edit itself. */
 const findings = (text, exempt = false, runner = false) => [
+  ...(/\brunBatch\(/.test(text) || /\bcontrolVerdict\(/.test(text) || judgesTold(text) ? [] : ["it judges a mutant without its control's verdict: neither runBatch, nor controlVerdict, nor a judge told whether its control passed (ticket 625)"]),
   ...(/\brunBatch\(/.test(text) || /\bcheckEdits\(/.test(text) ? [] : ["it answers --check through neither runBatch nor checkEdits"]),
   ...(exempt || /\brunBatch\(/.test(text) || /\bexactSetsOrExit\(/.test(text) ? [] : ["it keeps the exact-set rule through neither runBatch nor exactSetsOrExit (ticket 480)"]),
   ...(/\.split\(from\)|\.indexOf\(from[,)]/.test(text) ? ["it counts an edit itself (.split(from) or .indexOf(from)"] : []),
@@ -488,12 +510,30 @@ const findings = (text, exempt = false, runner = false) => [
 const scanned = batches.map((b) => [b, findings(readFileSync(join(code, b), "utf8"), EXEMPT_481.includes(b), b.split("/")[1] === "test")])
 check(`every mutant batch in code/ (${batches.length}) answers --check through the shared check and counts no edit itself`, batches.length > 0 && scanned.every(([, f]) => f.length === 0),
   scanned.filter(([, f]) => f.length > 0).map(([b, f]) => `${b}: ${f.join("; ")}`).join("\n  "))
-check("the scan flags a batch with neither runBatch nor checkEdits", findings("exactSetsOrExit(x)\nconst mutants = []\n").length === 1)
-check("the scan flags a batch with a runner of its own that keeps no exact-set rule (ticket 480)", findings("checkEdits(x)\nconst mutants = []\n").length === 1)
+check("the scan flags a batch with neither runBatch nor checkEdits", findings("exactSetsOrExit(x)\ncontrolVerdict(c)\nconst mutants = []\n").length === 1)
+check("the scan flags a batch with a runner of its own that keeps no exact-set rule (ticket 480)", findings("checkEdits(x)\ncontrolVerdict(c)\nconst mutants = []\n").length === 1)
 check("the exemption is Golem's three batches alone, each in code/ (ticket 481)", EXEMPT_481.length === 3 && EXEMPT_481.every((b) => batches.includes(b)), EXEMPT_481.filter((b) => !batches.includes(b)).join(", "))
-check(`the scan flags a batch the runner runs that keeps a log folder through neither runBatch nor keepLogs (ticket 553)`, findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\n", false, true).length === 1
-  && findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\nkeepLogs(logDir)\n", false, true).length === 0 && findings("checkEdits(x)\nexactSetsOrExit(x)\nconst logDir = d\n", false, false).length === 0)
+check(`the scan flags a batch the runner runs that keeps a log folder through neither runBatch nor keepLogs (ticket 553)`, findings("checkEdits(x)\nexactSetsOrExit(x)\ncontrolVerdict(c)\nconst logDir = d\n", false, true).length === 1
+  && findings("checkEdits(x)\nexactSetsOrExit(x)\ncontrolVerdict(c)\nconst logDir = d\nkeepLogs(logDir)\n", false, true).length === 0 && findings("checkEdits(x)\nexactSetsOrExit(x)\ncontrolVerdict(c)\nconst logDir = d\n", false, false).length === 0)
 check("the scan flags a batch that counts an edit itself", findings("runBatch(x)\nif (text.split(from).length !== 2) bad()\n").length === 1)
+// (ticket 625: the rule's plants, and the shared judge's own refusal)
+check("the scan flags a per-log judge that reads no control (Golem's before 625)", findings("checkEdits(x)\nif (name === \"--judge\") judgeLog(log)\n", true).length === 1)
+check("the scan flags a judge not told its control's verdict (Cloudflare's before 625), and passes one told it",
+  findings("checkEdits(x)\nexactSetsOrExit(x)\nconst j = sets.judge(m, control.out, r.out)\n").length === 1
+  && findings("checkEdits(x)\nexactSetsOrExit(x)\nconst j = sets.judge(m, control.out, r.out, undefined, controlPassed)\n").length === 0
+  && findings("checkEdits(x)\nconst why = controlVerdict(out, check)\n", true).length === 0)
+{
+  const cv = [["ok - T1 values\n", null], ["not ok - T1 values: v is 2\n", "T1 values failed unmutated"], ["ok - T0 other\n", "the control has no ok line for T1 values"], ["ok - T1 values\nnot ok - T1 values: again\n", "T1 values failed unmutated"]]
+  const wrongs = cv.filter(([out, want]) => controlVerdict(out, "T1 values") !== want).map(([out, want]) => `${JSON.stringify(out)}: ${controlVerdict(out, "T1 values")}, want ${want}`)
+  if (controlVerdict("ok - T1 values\n", undefined) === null) wrongs.push("a control passed with no check named")
+  check("controlVerdict passes a control with an ok line for the check and no not ok, and refuses one that failed, has no line, or names no check", wrongs.length === 0, wrongs.join("; "))
+  const sets = exactSets({ title: "fixture", mutants: [{ name: "m" }], exact: { m: ["T1 values"] } })
+  const control = "ok - T1 values\n", run = "not ok - T1 values: v is 2\n"
+  const told = sets.judge({ name: "m" }, control, run, undefined, true), untold = sets.judge({ name: "m" }, control, run), failed = sets.judge({ name: "m" }, control, run, undefined, false)
+  check("exactSets' judge gives a verdict only when told its control passed: untold or told it failed, no verdict (wrong, HARNESS ERROR)",
+    told.wrong === false && untold.wrong === true && /HARNESS ERROR, no verdict/.test(untold.note) && failed.wrong === true && /HARNESS ERROR, no verdict/.test(failed.note),
+    JSON.stringify({ told, untold, failed }))
+}
 
 // ---- every batch in code/ has an exact set on record for each mutant but its self-tests (tickets 479 and 480): its
 // --check-sets, which copies and runs nothing, passes (Golem's three exempt until ticket 481). A batch whose import

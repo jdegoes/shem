@@ -88,13 +88,13 @@ const failure = (out, name) => {
   return block.join("\n")
 }
 // (each test's control, its mutants' sets judged against it)
-const controls = new Map()
+const controls = new Map(), passedControls = new Set()
 for (const [test, last] of [["evict-cut.mjs", "EC-CF4"], ["refused-turn.mjs", "RO-CF"]]) {
   const control = runOn("control", [], test)
   controls.set(test, control.out ?? "")
   if (control.harness !== undefined) { say(`not ok - evict-cut-mutants: control (${test}): harness error: ${control.harness}`); harness = true }
   else if (/^not ok - /m.test(control.out) || !new RegExp(`^ok - ${last} `, "m").test(control.out)) { say(`not ok - evict-cut-mutants: control: ${test} unmutated did not pass\n${control.out.split("\n").filter((l) => /^(not )?ok - |^  /.test(l)).join("\n")}`); wrong = true }
-  else say(`ok - evict-cut-mutants: control passes ${test}`)
+  else { passedControls.add(test); say(`ok - evict-cut-mutants: control passes ${test}`) }
 }
 for (const m of mutants) {
   const r = runOn(m.name, m.edits.map(([f, a, b]) => [f, a, b]), m.test)
@@ -104,7 +104,9 @@ for (const m of mutants) {
   else if (f === undefined) { say(`not ok - evict-cut-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!m.expect.test(f)) { say(`not ok - evict-cut-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else {
-    const j = sets.judge(m, controls.get(m.test) ?? "", r.out)
+    // (its control: the one of the test it runs, evict-cut.mjs when it names none, as runOn's default)
+    const test = m.test ?? "evict-cut.mjs"
+    const j = sets.judge(m, controls.get(test) ?? "", r.out, undefined, passedControls.has(test))
     if (j.wrong) wrong = true
     say(`${j.wrong ? "not ok" : "ok"} - evict-cut-mutant ${m.name}: caught by ${m.check}${j.note}`)
     if (j.paste !== undefined) say(j.paste)

@@ -84,7 +84,7 @@ if (control.harness !== undefined || control.passed !== true) {
     if (r.harness !== undefined) { code = Math.max(code, 2); say(`not ok - attach-bound (Cloudflare) mutant ${m.name}: harness error: ${r.harness}`); continue }
     if (r.passed) { code = Math.max(code, 1); say(`not ok - attach-bound (Cloudflare) mutant ${m.name}: not caught, ${CHECK} passed`); continue }
     if (r.cause.includes(m.expect)) {
-      const j = sets.judge(m, control.out, r.out, logDir)
+      const j = sets.judge(m, control.out, r.out, logDir, control.passed === true)
       if (j.wrong) code = Math.max(code, 1)
       say(`${j.wrong ? "not ok" : "ok"} - attach-bound (Cloudflare) mutant ${m.name} caught by ${CHECK}: "${m.expect}"${j.note}`)
       if (j.paste !== undefined) say(j.paste)

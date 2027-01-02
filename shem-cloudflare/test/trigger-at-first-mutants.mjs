@@ -58,10 +58,11 @@ const failure = (out, name) => {
   for (let i = at + 1; i < lines.length && lines[i].startsWith("  "); i++) block.push(lines[i])
   return block.join("\n")
 }
+let controlPassed = false
 const control = runOn("control", [])
 if (control.harness !== undefined) { say(`not ok - trigger-at-first-mutants: control: harness error: ${control.harness}`); harness = true }
 else if (/^not ok - /m.test(control.out) || !/^ok - TAF-CF5 /m.test(control.out)) { say(`not ok - trigger-at-first-mutants: control: trigger-at-first.mjs unmutated did not pass\n${control.out.split("\n").filter((l) => l.startsWith("not ok") || l.startsWith("  ")).slice(0, 12).join("\n")}`); harness = true }
-else say("ok - trigger-at-first-mutants: control passes trigger-at-first.mjs")
+else { controlPassed = true; say("ok - trigger-at-first-mutants: control passes trigger-at-first.mjs") }
 for (const m of mutants) {
   const r = runOn(m.name, m.edits)
   if (r.harness !== undefined) { say(`not ok - trigger-at-first-mutant ${m.name}: harness error: ${r.harness}`); harness = true; continue }
@@ -70,7 +71,7 @@ for (const m of mutants) {
   else if (f === undefined) { say(`not ok - trigger-at-first-mutant ${m.name}: not caught (${m.check} passed)`); wrong = true }
   else if (!m.expect.test(f)) { say(`not ok - trigger-at-first-mutant ${m.name}: ${m.check} failed, not in its own words:\n${f}`); wrong = true }
   else {
-    const j = sets.judge(m, control.out, r.out)
+    const j = sets.judge(m, control.out, r.out, undefined, controlPassed)
     if (j.wrong) wrong = true
     say(`${j.wrong ? "not ok" : "ok"} - trigger-at-first-mutant ${m.name}: caught by ${m.check}${j.note}`)
     if (j.paste !== undefined) say(j.paste)

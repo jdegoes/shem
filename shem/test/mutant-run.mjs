@@ -184,6 +184,16 @@ export const namedSelfCheck = () => [
   ...EXPECT_CASES.filter(([c, st, e, want]) => (misshapedExpect(c, st, e) !== undefined) !== want)
     .map(([c, st, e, want]) => `misshapedExpect(${JSON.stringify(c)}, ${st}, ${JSON.stringify(e)}) ${want ? "passed" : "refused"} it, want ${want ? "refused" : "passed"}`)
 ]
+/** Why a control's output does not pass `check`, or null when it does: an `ok - <check>` line and no `not ok - <check>`
+ *  (ticket 625). A mutant is judged only over a control that passed; every runner of its own asks this, or passes its
+ *  control's verdict to `exactSets`' judge, which refuses a verdict without one. */
+export const controlVerdict = (controlOut, check) => {
+  if (typeof check !== "string" || check === "") return "no check named for the control"
+  const lines = String(controlOut ?? "").split("\n")
+  if (lines.some((l) => namedLine(l, "not ok - ", check))) return `${check} failed unmutated`
+  if (!lines.some((l) => namedLine(l, "ok - ", check))) return `the control has no ok line for ${check}`
+  return null
+}
 /** The checks a run failed: the names its control passed that it did not pass, and every one it said `not ok` for. */
 const failedSet = (controlOut, runOut) => {
   const names = (text, mark) => new Set(text.split("\n").filter((l) => l.startsWith(mark)).map((l) => okName(l.slice(mark.length))))
@@ -197,7 +207,9 @@ const pasteLine = (name, set, logDir, title) => `# ${title === undefined ? "" : 
  * their own (ticket 480). `mutants`: [{ name, selfTest?, exact? }]; `exact`: { <mutant>: [check, ...] }, the batch's.
  * A batch in which a mutant other than a self-test has no set is refused, each such mutant named (`refused`), unless
  * `--record-sets`: then each is judged by its words, its set printed to paste, and `end()` says the batch fails.
- * `--check-sets` (`only`): the rule alone, nothing run. `judge(m, controlOut, runOut, logDir)`, for a mutant caught in
+ * `--check-sets` (`only`): the rule alone, nothing run. `judge(m, controlOut, runOut, logDir, controlPassed)`: with
+ * `controlPassed` anything but true (the control did not pass, or the caller did not say), no verdict, wrong (ticket
+ * 625); else, for a mutant caught in
  * its words: `{ wrong, note, paste? }`, `note` to follow the caught line (", failing exactly ..."), `wrong` when its run
  * failed other than its set, `paste` the line to paste where its set is not as on record.
  */
@@ -213,7 +225,8 @@ export const exactSets = ({ title, mutants, exact }) => {
   if (refused) for (const name of unrecorded) console.log(`not ok - ${title}: HARNESS ERROR, mutant ${name} has no exact set on record (ticket 479): run the batch with --record-sets and paste the set it prints`)
   const only = !refused && process.argv.includes("--check-sets")
   if (only) console.log(`${unrecorded.length === 0 ? "ok" : "not ok"} - ${title}: ${unrecorded.length === 0 ? "each of its mutants but its self-tests has its exact set on record" : `no exact set on record for ${unrecorded.join(", ")}`}`)
-  const judge = (m, controlOut, runOut, logDir) => {
+  const judge = (m, controlOut, runOut, logDir, controlPassed) => {
+    if (controlPassed !== true) return { wrong: true, note: ": HARNESS ERROR, no verdict: its control did not pass, or none was said to (ticket 625)" }
     const set = failedSet(controlOut, runOut), want = setOf(m)
     if (!Array.isArray(want)) return { wrong: false, note: " (recorded, not exact: no set was on record)", paste: pasteLine(m.name, set, logDir, title) }
     const missing = want.filter((c) => !set.includes(c)), outside = set.filter((c) => !want.includes(c))
@@ -435,7 +448,7 @@ export const runBatch = (options) => {
     const prev = before.get(m.target)
     if (t.style === "seq" && prev !== undefined && !r.okLines.includes(prev)) { code = 1; say(`not ok - ${title} mutant ${m.name}: HARNESS ERROR, the file ended before ${t.check} ran (${prev} did not pass): ${r.cause.slice(0, 300)}`); continue }
     if (r.cause.includes(m.expect)) {
-      const j = sets.judge(m, controlOut.get(m.target), r.stdout, logDir)
+      const j = sets.judge(m, controlOut.get(m.target), r.stdout, logDir, controlOk)
       if (j.wrong) { code = 1; say(`not ok - ${title} mutant ${m.name}: caught by ${t.check}${j.note}`) }
       else say(`ok - ${title} mutant ${m.name} caught by ${t.check}: "${m.expect}"${j.note}`)
       if (j.paste !== undefined) say(j.paste)
