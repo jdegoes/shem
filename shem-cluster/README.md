@@ -923,15 +923,33 @@ at that time is not known is not counted; the probe says how many.
   dropped, GD6 read ρ low. Hence a margin that follows the lateness,
   rather than a fixed 3 ms.
 
-A probe whose samples are too few gives no verdict on liveness. The
-per-commit bound, `min(E, W_MAX)`, is taken at both ends of ρ's 2σ
-band. If the band is wider than twice its low end, and than 100 ms
-(about a free machine's own scatter), the run's liveness is reported
-as "no verdict, probe too sparse", with the band. That holds whether
-its gates were met or missed, and is never a silently wide gate
-(GD7). At ρ 0.93, 20 s of samples put the bound anywhere from 1.6 to
-10 s a commit, while 4 minutes (about 1,200 samples) hold it within
-a factor of 2.
+A probe can have too few samples to place the bound. The per-commit
+bound, `min(E, W_MAX)`, is taken at both ends of ρ's 2σ band. If the
+band is wider than twice its low end, and than 100 ms (about a free
+machine's own scatter), the probe is too sparse. At ρ 0.93, 20 s of
+samples put the bound anywhere from 1.6 to 10 s a commit, while 4
+minutes (about 1,200 samples) hold it within a factor of 2.
+
+While the probe is too sparse, each gate is read at its ceiling,
+`base + (k + hops) × W_MAX`, with no estimate to narrow it (`gateOf`,
+ticket 593, decision 1404). A run that finishes every step within those
+gates passes, as "liveness by its own progress", with the band; one cut
+off at a gate fails (GD7). A sparse run is never a silently wide gate
+and never a no-verdict. The ceiling has a cost: early in a run, or
+under load, when the probe has not yet placed the bound, a slow step
+that finishes within its ceiling passes, where a known estimate would
+have failed it. A step that hangs still fails, at its ceiling. Before
+ticket 593 a sparse run gave no verdict and failed, and ticket27-end
+failed that way alone at ρ 0.88. Load pushes ρ towards 1, which needs
+more samples, and raises the probe's shortest slot, so a loaded run
+could stay sparse however long it ran.
+
+A check that reads a gate as its control waits for the probe's samples
+to give a verdict first, judged by their arrival, not by a window
+(`untilDense`): it waits while samples keep coming, and gives up only
+when none has come for one slot and the lease. Then it fails with "no
+verdict: probe starved" and the count (GD4, and `gates-hang.ts`'s
+control).
 
 So a probe too sparse for a verdict densifies as it runs (ticket
 313). Once a slot it halves its slot while too sparse, and doubles it
@@ -939,8 +957,8 @@ back, up to 200 ms, once it is not. It samples until its estimate is
 tight enough to judge the bound, rather than a fixed count, the run's
 hang deadline its only outer limit. Each sample weighs its slot's
 length, so ρ stays unbiased over slots of unequal length, its band
-taken over the effective number of samples, `(Σw)² / Σw²`. A
-no-verdict still left fails the file.
+taken over the effective number of samples, `(Σw)² / Σw²`. A run
+still sparse at its end is judged by its own progress, as above.
 
 The shortest slot is derived from the probe's own cost, measured as it
 runs, so the probe cannot move what it measures by more than

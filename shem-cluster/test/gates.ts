@@ -13,7 +13,8 @@
  * are), asking for the lock with no busy timeout, and again every 2 ms while it is held, saying it waits as the
  * provider's writes do (shem-cluster.ts, `Turn`); a sample that comes while a probe still waits finds the lock held,
  * up to its last ask that found it held, and a sample whose state at its time is not known is not counted (`probe`).
- * Too few samples give no verdict: the probe is too sparse, and says so (`derive`, `report`). What it measures:
+ * Too few samples leave the bound unknown: the probe is too sparse, says so, and its gates are read at their
+ * ceilings (`derive`, `gateOf`, `report`). What it measures:
  *
  * - whether the file's write lock was held at each sample (a probe's first `begin immediate`, with no busy timeout,
  *   met SQLITE_BUSY, or a probe was in flight at that time): the fraction held is the lock's occupancy `ρ` over the
@@ -63,6 +64,13 @@
  * so every gate stood at its ceiling and the run read as a hang (ticket 27 under load; `test/gates-derive.ts`).
  *
  * A gate is read when it is checked, so a storage slowing mid-run widens the gates still to come, up to its ceiling.
+ *
+ * While the probe is too sparse to put the bound a commit within a factor of 2 (`derive`'s `sparse`), no estimate
+ * narrows a gate: it is read at its ceiling, `base + (k + hops) × W_MAX`, which no sample is needed for, and the run's
+ * liveness is judged by its own progress: every step done within its gate, or a step that was not (ticket 593). A
+ * probe's density depends on the machine: under load ρ nears 1, where `h / (1 − ρ)` needs the most samples, and its
+ * own holds grow, raising its shortest slot, so a loaded run was too sparse however long it ran, and gave no verdict.
+ * The ceiling's cost: early in a run, or under load, a slow step that finishes within it passes (decision 1404).
  */
 import { appendFileSync, closeSync, openSync, readSync } from "node:fs"
 import { spawn } from "node:child_process"
@@ -200,8 +208,8 @@ export const BAND_FREE = 100
  *  `h / (1 − ρ)`, moves with it, the more the nearer ρ is to 1 (at ρ 0.9, σ 0.04 moves E ±40%). The bound a gate reads,
  *  `min(E, W_MAX)`, is taken at both ends of ρ's 2σ band, `ρ' ± 2√(ρ'(1 − ρ')/n)`, `ρ'` with half a sample added to
  *  each side (`(held + ½) / (n + 1)`, so that no sample held, or every one, still has a band). Wider than its low end
- *  and than `BAND_FREE`, the bound is not known to a factor of 2, and no gate read from it gives a verdict: the probe
- *  is too sparse, and says so (`report`), never a silently wide gate. A band whose low end is the lease is saturated
+ *  and than `BAND_FREE`, the bound is not known to a factor of 2, and no gate is read from it: the probe is too
+ *  sparse, says so, and each gate is its ceiling (`gateOf`, `report`), never a silently wide gate. A band whose low end is the lease is saturated
  *  whatever ρ is in it; a probe in flight for the lease is a hang, whatever the samples. */
 export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: Rate, behind = 0) => {
   const n = samples.length
@@ -382,6 +390,10 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
   const samples: Array<number> = []
   const probes: Array<Sample> = []
   const flights: Array<Flight> = []
+  // (SHEM_CLUSTER_PROBE_STARVE_FOR_TESTING=1: every sample the probe takes is dropped, as if none came, so the probe
+  // stays too sparse for a verdict by order, not by load: ticket 593's check of what a sparse run is judged by. Its
+  // commits still end its flights, so it is never taken for hung)
+  const starved = process.env.SHEM_CLUSTER_PROBE_STARVE_FOR_TESTING === "1"
   const child = spawn(process.execPath, ["-e", `
     const { DatabaseSync } = require("node:sqlite")
     const db = new DatabaseSync(${JSON.stringify(sqlite)})
@@ -524,13 +536,14 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
       else if (l.startsWith("t ")) slotsFrom = Number(l.slice(2))
       else if (l === "l") late++
       else if (l.startsWith("o ")) offsets.push(Number(l.slice(2)))
+      else if (starved && (l.startsWith("b ") || l.startsWith("k "))) continue
       else if (l.startsWith("b ")) probes.push({ busy: 1, w: Number(l.slice(2)) })
       else if (l.startsWith("k ")) probes.push({ busy: 0, w: Number(l.slice(2)) })
       else if (l.startsWith("e ")) {
         const [ms, hold, busy, asked, took, lateBy, refused, w, early, began] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number, number]
         spin = early
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
-        probes.push({ latency: ms, hold, busy, w })
+        if (!starved) probes.push({ latency: ms, hold, busy, w })
         flights.push({ asked, took, began, lateBy, refused })
       }
     }
@@ -623,7 +636,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     /** A read loop's iteration as a hop waits for it so far, `I` (ms). */
     iteration,
     /** `base + k × min(L, W_MAX) + hops × min(I, W_MAX)`, in ms (`k` a number: commits, no hops). */
-    gate: (base: number, k: number | Step) => { const st = stepOfK(k); return base + st.commits * Math.min(now().l, W_MAX) + st.hops * Math.min(iteration(), W_MAX) },
+    gate: (base: number, k: number | Step) => gateOf(now(), base, stepOfK(k), iteration),
     /** The probe's account: its commits, their median and worst latency, and the lock's occupancy and capacity. */
     summary: () => {
       const s = [...samples].sort((a, b) => a - b)
@@ -633,6 +646,12 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
   }
 }
 export type Probe = ReturnType<typeof probe>
+
+/** A step's gate (ms) from what the probe says now, `d`: `base + k × min(L, W_MAX) + hops × min(I, W_MAX)`; while the
+ *  probe is too sparse for the bound to be known (`d.sparse`), its ceiling, `base + (k + hops) × W_MAX`, the step then
+ *  judged by its progress alone (ticket 593). */
+export const gateOf = (d: { readonly sparse: boolean; readonly l: number }, base: number, st: Step, iteration: () => number) =>
+  d.sparse ? base + (st.commits + st.hops) * W_MAX : base + st.commits * Math.min(d.l, W_MAX) + st.hops * Math.min(iteration(), W_MAX)
 
 /** The fewest equal samples, a fraction \`rho\` of them held, whose 2σ band \`derive\` reads narrow enough for a verdict. */
 export const samplesNeeded = (rho: number) => {
@@ -687,6 +706,21 @@ export const within = <A, E, R>(effect: Effect.Effect<A, E, R>, gate: () => numb
     }
   }), () => Effect.asVoid(Effect.forkDetach(Fiber.interrupt(fiber))))
 })
+/** Waits until the probe's samples give a verdict (`sparse` false), judged by their progress, not by a window
+ *  (ticket 593): it waits while samples keep arriving, and gives up only when none has arrived for one slot and the
+ *  lease, `slot + W_MAX` (the next sample's ask one slot on, its commit ending or hung within the lease), with
+ *  "no verdict: probe starved" and its count. */
+export const untilDense = (gauge: Probe): Effect.Effect<{ readonly dense: boolean; readonly why: string }> => Effect.gen(function* () {
+  let seen = gauge.n()
+  let at = performance.now()
+  for (;;) {
+    if (!gauge.sparse()) return { dense: true, why: `${gauge.n()} samples: ${gauge.state()}` }
+    if (gauge.n() > seen) { seen = gauge.n(); at = performance.now() }
+    const stall = gauge.slot() + W_MAX
+    if (performance.now() - at > stall) return { dense: false, why: `no verdict: probe starved, ${seen} samples and none for ${Math.round(performance.now() - at)} ms, past a slot and the lease (${Math.round(stall)} ms; ${gauge.why()})` }
+    yield* Effect.sleep(50)
+  }
+})
 /** Waits until `done()`, or its gate has passed; answers whether it is done, and the gate. */
 export const until = (done: () => boolean, gate: () => number): Effect.Effect<{ readonly done: boolean; readonly ms: number }> => Effect.gen(function* () {
   const start = performance.now()
@@ -704,12 +738,13 @@ export const report = (name: string, safety: ReadonlyArray<string>, exit: Exit.E
   console.log(`# ${gauge.summary()}`)
   if (safety.length === 0) console.log(`ok - ${name}: safety (${kept})`)
   else console.log(`not ok - ${name}: safety\n  ${safety.join("\n  ")}`)
-  // (a probe too sparse gives no verdict on liveness, its gates met or missed: what they should have been is not known.
-  // A control that failed is still said, as a control)
-  const gated = !Exit.isSuccess(exit) && String(exit.cause).includes("not done within its gate")
-  if (gauge.sparse() && (Exit.isSuccess(exit) || gated)) {
-    console.log(`not ok - ${name}: liveness: no verdict, ${gauge.why()}; ${gauge.own()}`)
-    return true
+  // (a probe too sparse for the bound: each gate was read at its ceiling, and the run is judged by its own progress,
+  // every step done within its gate; a step that was not fails, a control that failed is still said as a control,
+  // ticket 593. Before, such a run gave no verdict, met or missed, and failed as such)
+  const sparse = gauge.sparse()
+  if (sparse && Exit.isSuccess(exit)) {
+    console.log(`ok - ${name}: liveness by its own progress: every step done within its gate, read at its ceiling of base + (k + hops) × ${W_MAX} ms while the probe was too sparse to narrow it (${gauge.why()}; ${gauge.own()})`)
+    return safety.length > 0
   }
   // (a run on a saturated storage fails its liveness, though every step met its gate: the lease cannot be kept)
   const live = Exit.isSuccess(exit) && !gauge.saturated()

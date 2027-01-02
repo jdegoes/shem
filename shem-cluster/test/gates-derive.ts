@@ -38,10 +38,10 @@
  *   4 σ: each sample's time is uniform over its slot, so no holder's rhythm can bias it. A sampler at a fixed time in
  *   each slot, its middle, reads the lock held at nearly every sample and fails (aliasing); GD2's holder, whose cycle
  *   drifts against the slots, cannot show that;
- * - GD7 a probe whose samples are too few for its σ gives no verdict: the bound taken at both ends of ρ's 2σ band
- *   differs by more than a factor of 2 (20 s at ρ 0.93: 1.6 to 10 s a commit), and `report` says "liveness: no
- *   verdict, probe too sparse" for a run whose gates were met and for one cut off at a gate, never a gate silently
- *   too wide or too narrow. 1,200 samples at ρ 0.93 (4 minutes of a loaded run like the A/B round's), a free
+ * - GD7 a probe whose samples are too few for its σ says so, and its run is judged by its own progress: the bound
+ *   taken at both ends of ρ's 2σ band differs by more than a factor of 2 (20 s at ρ 0.93: 1.6 to 10 s a commit), each
+ *   gate is its ceiling, and `report` passes a run whose gates were met "by its own progress" and fails one cut off at
+ *   a gate, both with the band, never a gate silently too wide or too narrow (ticket 593). 1,200 samples at ρ 0.93 (4 minutes of a loaded run like the A/B round's), a free
  *   machine's few, every sample of 1,000 held (saturated), and a probe in flight for the lease (hung) still give one;
  * - GD10 GD3's judgement on given flights (ticket 476): each commit is judged by its own asks, and by when the ask
  *   that took the lock began. One commit's ask descheduled 15 ms and another's winning ask returning 20 ms past its
@@ -57,7 +57,7 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { accountLoops, behindQueue, derive, extendWhileSparse, Gated, judgeGaps, K_FIRST, loopIteration, probe, PROBE_SHARE, report, samplesNeeded, W_MAX } from "./gates.js"
+import { accountLoops, behindQueue, derive, extendWhileSparse, Gated, gateOf, judgeGaps, until, untilDense, K_FIRST, loopIteration, probe, PROBE_SHARE, report, samplesNeeded, W_MAX } from "./gates.js"
 import type { Probe } from "./gates.js"
 import { tempDir } from "./temp.js"
 
@@ -217,6 +217,10 @@ await check("GD4 a step's hops add the read loops' iteration as the runners acco
   yield* Effect.sleep("1 second")
   const i = gauge.iteration()
   assert.ok(Math.abs(i - 700) < 1, `the probe read a hop of ${i} ms from the runners' account, not 700`)
+  // (the gate read once the probe's samples give a verdict on the free file: while too sparse a gate is its ceiling,
+  // ticket 593; judged by the samples' arrival, not a window)
+  const known = yield* untilDense(gauge)
+  assert.ok(known.dense, known.why)
   const free = gauge.gate(0, { commits: 0, hops: 4 })
   assert.ok(Math.abs(free - 2800) < 4, `four hops gated ${free} ms, not 4 × 700`)
   return `a hop ${Math.round(i)} ms; four hops ${Math.round(free)} ms`
@@ -307,7 +311,7 @@ await check("GD6 on a file another process holds for the middle half of each of 
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, D ${D.toFixed(3)} of ${Dmax.toFixed(3)} (a middle sampler would read ${mid.toFixed(3)}), ${gauge.late() - late0} not counted (state not known)`
 }).pipe(Effect.scoped))
 
-await check("GD7 a probe whose samples are too few for its σ gives no verdict on liveness, met gates or missed, and says so; enough samples, a free machine, a saturated or hung storage still give one", Effect.sync(() => {
+await check("GD7 a probe whose samples are too few for its σ says so, and its run is judged by its own progress: gates met pass, one missed fails; enough samples, a free machine, a saturated or hung storage give their own verdicts", Effect.sync(() => {
   // (n samples, a fraction rho of them held; the others probes made, each `latency` ms, holding `hold`)
   const of = (n: number, rho: number, latency: number, hold: number) =>
     Array.from({ length: n }, (_, i) => i < Math.round(rho * n) ? { busy: 1 } : { latency, hold, busy: 0 })
@@ -329,8 +333,8 @@ await check("GD7 a probe whose samples are too few for its σ gives no verdict o
   // (a probe in flight for the lease is a hang, whatever the samples)
   const hung = derive([], W_MAX + 1)
   assert.ok(!hung.sparse && hung.why.startsWith("the storage hung"), hung.why)
-  // (the verdict: none, said as such, for a run whose gates were met and for one cut off at its gate; a control that
-  // failed is still said as a control)
+  // (the verdict, by the run's own progress while too sparse (ticket 593): a run whose gates were met passes, one cut
+  // off at its gate fails; a control that failed is still said as a control)
   const gauge = (d: ReturnType<typeof derive>) => ({ summary: () => "summary", saturated: () => d.saturated, sparse: () => d.sparse, why: () => d.why, worst: () => d.l, iteration: () => 0, state: () => d.state, began: () => performance.now(), own: () => "own" }) as unknown as Probe
   const said: Array<string> = []
   const log = console.log
@@ -346,9 +350,13 @@ await check("GD7 a probe whose samples are too few for its σ gives no verdict o
     } finally { console.log = log }
   })()
   const line = (name: string) => said.find((l) => l.includes(` - ${name}: liveness`)) ?? ""
-  assert.deepEqual(verdicts, [true, true, true, false], `report's failures: ${verdicts.join(", ")}`)
-  assert.ok(line("met").startsWith("not ok - met: liveness: no verdict, probe too sparse"), line("met"))
-  assert.ok(line("cut").startsWith("not ok - cut: liveness: no verdict, probe too sparse"), line("cut"))
+  assert.deepEqual(verdicts, [false, true, true, false], `report's failures: ${verdicts.join(", ")}`)
+  assert.ok(line("met").startsWith("ok - met: liveness by its own progress") && line("met").includes("probe too sparse"), line("met"))
+  assert.ok(line("cut").startsWith("not ok - cut: liveness or a control") && line("cut").includes("probe too sparse"), line("cut"))
+  // (and each gate read while too sparse is its ceiling, no estimate narrowing it; known, the estimate)
+  const step = { commits: 3, hops: 2 }
+  assert.equal(gateOf(short, 1000, step, () => 50), 1000 + 5 * W_MAX, "a gate read while too sparse is not its ceiling")
+  assert.equal(gateOf(loaded, 1000, step, () => 50), 1000 + 3 * Math.min(loaded.l, W_MAX) + 2 * 50, "a gate read from enough samples is not its estimate")
   assert.ok(line("control").startsWith("not ok - control: liveness or a control"), line("control"))
   assert.ok(line("known").startsWith("ok - known: liveness"), line("known"))
   return short.why.split(" (")[0]!

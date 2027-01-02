@@ -19,7 +19,7 @@ import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Effect, Exit } from "effect"
-import { probe, until, W_MAX, within } from "./gates.js"
+import { probe, until, untilDense, W_MAX, within } from "./gates.js"
 import { tempDir } from "./temp.js"
 
 const dir = tempDir(join(tmpdir(), "shem-cluster-gates-hang-"))
@@ -37,10 +37,15 @@ const child = (code: string) => {
 const name = "gates: a frozen storage (the probe and a runner's write both blocked for ever) fails each gate within its ceiling, base + k × W_MAX, not never"
 const body = Effect.gen(function* () {
   const gauge = probe(file)
-  // the control: the free file, its gate read from completed commits, none in flight (a guard, not a window: the
-  // probe's first commit on a free file)
+  // the control: the free file, its gate read from completed commits, none in flight, once its samples give a verdict
+  // (a guard, not a window: the probe's first commits on a free file; then its samples until they give a verdict,
+  // judged by their arrival: while too sparse a gate is its ceiling, ticket 593)
   const settled = yield* until(() => gauge.commits() >= 1 && gauge.inFlight() === 0, () => 30_000)
   assert.ok(settled.done, `the control: the probe completed no commit on the free file (${gauge.commits()} completed, one in flight ${Math.round(gauge.inFlight())} ms)`)
+  const dense = yield* untilDense(gauge)
+  assert.ok(dense.dense, `the control: ${dense.why}`)
+  const idle = yield* until(() => gauge.inFlight() === 0, () => W_MAX)
+  assert.ok(idle.done, `the control: the probe had a commit in flight ${Math.round(gauge.inFlight())} ms once its samples gave a verdict`)
   const free = gauge.gate(1000, 1)
   assert.ok(free < 1500, `the control: on a free file, after ${gauge.commits()} commits and none in flight, the gate was ${Math.round(free)} ms, not about its base`)
   // the freeze: the write lock taken and kept

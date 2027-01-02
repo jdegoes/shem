@@ -1,15 +1,15 @@
 ---
 id: 593
 title: "Cluster: ticket27-end gives no verdict (its probe too sparse), alone and in full runs"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-a823
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1404]
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -41,6 +41,47 @@ no verdict. At ρ 0.88 the band is wider than a factor of 2.
   and make it give a verdict there (more samples, or a span long enough
   for them), without widening what it judges.
 - Its safety verdict stands, as 313 kept it.
+
+## Cause
+
+The probe's samples could not place the bound at high ρ, and that was
+not a shortage of time. The band of `E = h / (1 − ρ)` widens as ρ
+nears 1, so a verdict there needs many samples. Load pushes ρ up and
+also raises the probe's shortest slot (its own hold and spin over
+`PROBE_SHARE`), so a loaded run could stay too sparse however long it
+ran. Ticket 313's rule then gave no verdict, which fails, for a run
+whose every step had finished.
+
+## Fix
+
+Decision 1404. While the probe is too sparse, each gate is read at its
+ceiling, `base + (k + hops) × W_MAX` (`gateOf` in
+`test/gates.ts`). A run that finishes every step within those gates
+passes, as "liveness by its own progress"; one cut off at a gate
+fails. The cost: early in a run, or under load, a slow step that
+finishes within its ceiling passes. A hang still fails at its ceiling.
+
+The checks that read a gate as their control (GD4, and
+`gates-hang.ts`'s) now wait for a verdict judged by the samples'
+arrival, not by 30 s (`untilDense`). They give up only when no sample
+has come for one slot and the lease, and then say "no verdict: probe
+starved" and the count.
+
+- Fail-first, by latch: `SHEM_CLUSTER_PROBE_STARVE_FOR_TESTING=1` keeps
+  the probe from counting samples. Starved, ticket27-end gave
+  "liveness: no verdict" and failed on the old rule. With the fix it
+  passes "by its own progress". Unstarved, it passes within its
+  derived gates (ρ 0.69). Starved, GD4 and `gates-hang.ts`'s control
+  fail with "no verdict: probe starved".
+- GD7 now checks both verdicts and the ceiling. Two new mutants in
+  `test/gates-derive-mutants.mjs`, `sparse-no-verdict` and
+  `sparse-gate-estimate`, are each caught by GD7 alone.
+- The gates' 17 users (gates-derive, gates-hang, gates-stall,
+  gates-close, gates-safety, audit4-end-kill, the run-after files,
+  run-again-unheard, reset-missed, shard-move and tickets 27, 27-end, 28,
+  30 and 31) passed one at a time through the runner, 39 of 39.
+- The gates-derive batch's last run was a harness error: GD8's control
+  failed, which is ticket 596, not this change.
 
 ## Logs
 

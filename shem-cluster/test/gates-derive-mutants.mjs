@@ -23,6 +23,11 @@
 //   samples' places in their slots not uniform ("the probe's samples are not uniform in their slots"), whatever its
 //   holder's phase. Run on GD6 alone. A control runs the target unmutated first; a crash, a timeout or no verdict is
 //   a harness error. `--check`: only that each edit applies once.
+// Ticket 593's, on what a run too sparse for the bound is judged by (GD7, run alone):
+// - `sparse-no-verdict`: a run whose gates were met while the probe was too sparse gives no verdict and fails, as before
+//   ticket 593 (GD7: "report's failures: true, true, true, false");
+// - `sparse-gate-estimate`: a gate read while the probe is too sparse is its estimate, not its ceiling, so a step can be
+//   cut off by a bound not known to a factor of 2 (GD7: "a gate read while too sparse is not its ceiling").
 // Run after `npm run build`: node test/gates-derive-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -36,7 +41,8 @@ const targets = { gatesDerive: { test: "dist/test/gates-derive.js", check: "GD8"
   // the machine's load, an ask descheduled or not, so no exact set would hold)
   gatesDerive3: { test: "dist/test/gates-derive.js", check: "GD3", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD3" } },
   gatesDerive10: { test: "dist/test/gates-derive.js", check: "GD10", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD10" } },
-  gatesDerive6: { test: "dist/test/gates-derive.js", check: "GD6", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD6" } } }
+  gatesDerive6: { test: "dist/test/gates-derive.js", check: "GD6", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD6" } },
+  gatesDerive7: { test: "dist/test/gates-derive.js", check: "GD7", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD7" } } }
 const STEER = "const next = now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2);"
 const EXTEND = "while (gauge.sparse()) {"
 const CAP = "if (performance.now() - began >= cap)"
@@ -47,6 +53,8 @@ const JUDGED_LATE = "if (f.began > gap[1])"
 const ASK_AGAIN = "after(${ASK_EVERY}, attempt)"
 const SAMPLE_FIRST = "const next = () => at(edge + Math.random() * w)"
 const SAMPLE_NEXT = "const following = edge + Math.random() * w"
+const SPARSE_MET = "if (sparse && Exit.isSuccess(exit)) {"
+const SPARSE_GATE = "d.sparse ? base + (st.commits + st.hops) * W_MAX :"
 const mutants = [
   { name: "densify-never", target: "gatesDerive", file: GATES, edits: [[FIRST, "const first = slot;"], [STEER, "const next = cur;"]],
     expect: "never went below its 1000 ms (" },
@@ -64,7 +72,12 @@ const mutants = [
   { name: "asks-apart", target: "gatesDerive3", file: GATES, edits: [[ASK_AGAIN, "after(50, attempt)"]],
     expect: "commits missed a gap they could not miss" },
   { name: "sample-mid-slot", target: "gatesDerive6", file: GATES, edits: [[SAMPLE_FIRST, "const next = () => at(edge + 0.5 * w)"], [SAMPLE_NEXT, "const following = edge + 0.5 * w"]],
-    expect: "the probe's samples are not uniform in their slots" }
+    expect: "the probe's samples are not uniform in their slots" },
+  { name: "sparse-no-verdict", target: "gatesDerive7", file: GATES,
+    edits: [[SPARSE_MET, "if (sparse && (Exit.isSuccess(exit) || String(exit.cause).includes(\"not done within its gate\"))) { console.log(`not ok - ${name}: liveness: no verdict, ${gauge.why()}`); return true; } if (false) {"]],
+    expect: "report's failures: true, true, true, false" },
+  { name: "sparse-gate-estimate", target: "gatesDerive7", file: GATES, edits: [[SPARSE_GATE, "false ? base + (st.commits + st.hops) * W_MAX :"]],
+    expect: "a gate read while too sparse is not its ceiling" }
 ]
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
@@ -75,6 +88,7 @@ const logDir = args.find((a) => !a.startsWith("--")) ?? join(tmpdir(), `cluster-
 const GD3 = "GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap"
 const GD10 = "GD10 GD3 judges each commit by its own asks"
 const GD8 = "GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not"
+const GD7 = "GD7 a probe whose samples are too few for its σ says so, and its run is judged by its own progress"
 const GD6 = "GD6 on a file another process holds for the middle half of each of the probe's slots, in phase with them, ρ is the occupancy measured, within 4 binomial σ"
 const EXACT = {
   "densify-never": [GD8],
@@ -84,6 +98,8 @@ const EXACT = {
   "bound-widened": [GD10],
   "judged-by-return": [GD10],
   "asks-apart": [GD3],
-  "sample-mid-slot": [GD6]
+  "sample-mid-slot": [GD6],
+  "sparse-no-verdict": [GD7],
+  "sparse-gate-estimate": [GD7]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster gates-derive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 240_000 }))
