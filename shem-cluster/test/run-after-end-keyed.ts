@@ -40,6 +40,7 @@ import { portBlock } from "./ports.js"
 import { shardsShared } from "./shards.js"
 import { tempDir } from "./temp.js"
 import { forwardedSafety } from "./forwarded-safety.js"
+import { cut, endOrHeld } from "./held-again.js"
 import { endOf, extendWhileSparse, K_ALL, K_CALL, K_SETTLE, K_SHARE, probe, report, unanswered, until, within } from "./gates.js"
 
 const CALLS = 24
@@ -99,8 +100,8 @@ const body = Effect.gen(function* () {
       heard.push(h)
       watch(h, [`"call":"${a}${i}"`], sqlite, children, () => gauge.gate(DEADLINE, K_CALL))
       const call = Idempotency.withIdempotencyKey(Fn.client(Stream)({ call: `${a}${i}` }) as never, `key-${a}${i}`) as unknown as Ch.Channel<string, unknown, string, unknown, unknown, unknown, any>
-      fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))),
-        (x) => Effect.sync(() => { h.end = endOf(x) })), ctx as never) as Effect.Effect<void>))
+      fibers.push(Effect.runFork(Effect.provide(Effect.flatMap(endOrHeld(Effect.exit(within(Ch.runForEach(call as never, (e: string) => Effect.sync(() => { h.elements.push(e) })), () => gauge.gate(120_000, K_CALL))), h, `${a}${i}`, runs, endOf),
+        (end) => Effect.sync(() => { h.end = end })), ctx as never) as Effect.Effect<void>))
     }
   }
   issue("e")
@@ -128,6 +129,8 @@ const body = Effect.gen(function* () {
   yield* extendWhileSparse(gauge, (n) => Effect.gen(function* () { const from = fibers.length; issue(`x${n}-`); for (const f of fibers.slice(from)) yield* Fiber.await(f) }))
   yield* Scope.close(scope, Exit.void)
   for (const h of heard) console.log(`# ${h.what}: ${h.elements.join(" ")} -> ${h.end}`)
+  // (calls whose only run is a run again the app held, cut there: ticket 552, `held-again.ts`)
+  console.log(`# cut at a run again the app held (ticket 552): ${cut.join(", ") || "none"}`)
   console.log(`# runs: ${runs().map((r) => `${r.run}${r.again ? " (again)" : ""} ${r.state}`).join(", ")}`)
   console.log(`# ${entity} (${call})'s claims after r1 died: ${claims.join(", ") || "none"}`)
   assert.ok(again.done, `the control: ${entity} (${call}) was not claimed again, nor ran again, ${Math.round(again.ms / 1000)} s after r1 died after saving its run's end`)

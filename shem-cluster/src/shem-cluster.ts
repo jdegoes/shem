@@ -1615,10 +1615,19 @@ export const provider: Layer.Layer<ShemProvider.ShemProvider, never, Sharding.Sh
       },
       Complete: ({ payload }: { payload: Envelope }) => {
         if (stopped) return Rpc.fork(Effect.never)
-        if (state === "closed") return whenClosed()
+        // (an element of a function call's run, come after this record heard its end or was collected, stops that run
+        // before it is dropped, as a later run's is: a call one per key whose table refused its end, its `Run` delivered
+        // again after its runner died, runs again, and its answers come here, where nothing else would stop it; a run
+        // already over ignores the stop, ticket 505)
+        const over = state === "closed" || (state === "open" && head.end !== undefined)
+        const late = over ? JSON.parse(payload.wire) as Wire : undefined
+        const lateRun = late !== undefined && late.t === "element" && late.toCaller ? runOf(payload.id) : undefined
+        const stopLate: Effect.Effect<void> = lateRun === undefined ? Effect.void
+          : handover(`f:${lateRun.fn}`, fnClient(lateRun.fn).Input(new Envelope({ p: PROTOCOL, id: `stop:${lateRun.fn}#r${lateRun.run}`, wire: JSON.stringify({ t: "end", handle: (late as { handle: string }).handle, toCaller: false } satisfies Wire) }), { discard: true }) as Effect.Effect<void, unknown>, gate)
+        if (state === "closed") return Effect.andThen(stopLate, whenClosed())
         if (state === "absent") return Effect.void
         const parsed = JSON.parse(payload.wire) as Wire
-        if (head.end !== undefined) return Effect.void
+        if (head.end !== undefined) return stopLate
         if (head.seen.includes(payload.id)) return Effect.void
         if (parsed.t !== "element" && parsed.t !== "end") return Effect.void
         // (one run of a function call at a time: ticket 27, `runOf`; the later run is stopped before the interruption
@@ -4202,7 +4211,7 @@ const storeWrite = (f: OpenFile, cell: CloseCell | undefined, entry: string, val
     const own = Option.isSome(Context.getOption(fiber.context, f.transaction))
     return Effect.callback<void, unknown>((resume) => {
       // (ticket 170's check: held pending, then refused, never made)
-      const refuse = leaseTesting()?.refuseWrite?.(entry)
+      const refuse = leaseTesting()?.refuseWrite?.(entry, value)
       if (refuse !== undefined) { void refuse.then(() => resume(Effect.die(new Stalled(entry, 0)))); return }
       const asked = performance.now()
       const lapsedOf = fenced ?? (() => { const waited = performance.now() - asked, max = unshardedWait(); return waited >= max ? new Stalled(entry, max) : undefined })
@@ -5373,11 +5382,11 @@ const leaseTesting = (): { blockLocks?: () => boolean; blockRenew?: () => boolea
    *  `"deadline passed"` once, as its deadline is first found past (its timer, or a statement judged past it first),
    *  before the statements still waiting are refused. */
   closeStep?: (step: string) => void
-  /** Ticket 170's check: a store write of `entry` held pending, then refused once the promise it gives settles (none:
-   *  written), as a write refused later is (`Stalled`), never made; a numbered run's send parked waiting for its count
+  /** Ticket 170's check: a store write of `entry` (`value`; none, a removal) held pending, then refused once the
+   *  promise it gives settles (none: written), as a write refused later is (`Stalled`), never made; a numbered run's send parked waiting for its count
    *  (`countWait`); the run, its count refused, once stopped (`countRefused`); and each send of a run (`runSent`: its
    *  id, and the fiber that hands it to the cluster, to wait for). */
-  refuseWrite?: (entry: string) => Promise<void> | undefined; countWait?: (entity: string) => void
+  refuseWrite?: (entry: string, value: string | undefined) => Promise<void> | undefined; countWait?: (entity: string) => void
   /** Ticket 118 F2's close checks: a `ShemCall` entity's `Open` turn held while the promise given is pending, then made (CB2), or dying of its
    *  rejection, so that Effect Cluster restarts the entity (CB3). Open, not Done: Done is sent with discard, and Effect
    *  Cluster never restarts an entity for a discarded request's death. */

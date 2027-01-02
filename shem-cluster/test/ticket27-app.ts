@@ -17,6 +17,8 @@ export const GAP = Number(process.env.T27_GAP ?? 600)
  * runner, whether it is a run again of the call, and its state: `running`, `holding`, `ended` or `stopped`), and a run
  * again never ends on its own: after its elements it holds (`holding`) until it is stopped (interrupted), so a later
  * run that is not stopped shows as one left `holding` or `running`.
+ * A run again whose caller heard nothing of an earlier run is that caller's only run, and it holds too: the checks
+ * cut such a call there (`held-again.ts`, ticket 552).
  */
 const recorded = (call: string, run: string) => {
   const path = process.env.T27_RUNS_DB
@@ -26,6 +28,9 @@ const recorded = (call: string, run: string) => {
   db.exec("create table if not exists t27_runs (run text primary key, call text not null, runner text not null, again integer not null, state text not null)")
   const again = (db.prepare("select count(*) as n from t27_runs where call = ?").get(call) as { n: number }).n > 0
   db.prepare("insert into t27_runs (run, call, runner, again, state) values (?, ?, ?, ?, 'running')").run(run, call, process.env.T27_NAME ?? "r0", again ? 1 : 0)
+  // (ticket 552's order: with `T27_KILL_AT_START=1`, this runner dies as its first run starts, recorded but before it
+  // gives anything, so its caller hears none of it and its `Run` is delivered again)
+  if (process.env.T27_KILL_AT_START === "1" && !again) { console.log(`killed as a run started: ${run} of ${call}`); process.kill(process.pid, "SIGKILL") }
   const mark = (state: string) => Effect.sync(() => { db.prepare("update t27_runs set state = ? where run = ?").run(state, run) })
   return { again, mark }
 }

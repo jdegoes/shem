@@ -21,6 +21,9 @@
  * With `T27_KILL_AFTER_END=1` it kills itself right after the commit that saves the end of a function call's run: the
  * caller hears the end, and the call's `Run`, unanswered, is delivered again (`run-after-end.ts`, ticket 477).
  *
+ * With `T27_REFUSE_ENDED=1` it refuses every write of a function's table that records a call one per key's end
+ * (`refuse-ended.ts`, `run-after-refused-end.ts`, ticket 505).
+ *
  * With `T27_LOG_KEYED=1` it logs how each claim of a call one per key is answered (`keyed <how> <entity>`, the
  * provider's `fnKeyed` hook, `run-after-end-keyed.ts`, ticket 500).
  *
@@ -34,6 +37,7 @@ import { logAnswers } from "./ticket27-answers.js"
 import { fwd, stream } from "./ticket27-app.js"
 import { recv, sender } from "./ticket28-app.js"
 import { runChild } from "./child-runner.js"
+import { refuseEnded } from "./refuse-ended.js"
 
 /** Every statement the provider makes on its file, with its parameters, as it is about to be made (the provider's test
  *  hook `statement`; a throw refuses it, as `node:sqlite` would). The provider's calls into `node:sqlite` were made in
@@ -138,6 +142,7 @@ if (process.env.T27_KILL_AFTER_END === "1") {
   }
 }
 
+if (process.env.T27_REFUSE_ENDED === "1") refuseEnded()
 if (process.env.T27_LOG_KEYED === "1") {
   // (how each claim of a call one per key's key is answered, logged as it is: `run-after-end-keyed.ts`, ticket 500)
   const hooks = ((globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] ??= {}) as { fnKeyed?: (entity: string, how: string) => void }
