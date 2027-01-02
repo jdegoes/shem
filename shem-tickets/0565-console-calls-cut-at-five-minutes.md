@@ -56,6 +56,12 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   runtime's limits. Under Node they're shortened through the same seam
   as 559. Bun has no short seam (559's evidence), so its case waits
   the real 300 s, in a properties tier only. Each fails on main.
+- A fast unit case in the ordinary tiers, under Bun and under Node,
+  injects or spies on the underlying `fetch`. It asserts the helper
+  passes `timeout: false` under Bun and the limitless undici dispatcher
+  under Node, for every request this ticket moves. So a regression
+  shows on every push, not only in the 300 s properties case. It fails
+  on main.
 - Both pass after the fix, and a closed connection is still reported.
 - Unit, integration, web, tui and parity pass through the runner
   (`--changed origin/main`), then `--properties --changed origin/main`.
@@ -69,3 +75,6 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   request. Ticket 564 (Shem, main-18) landed `longFetch` at
   f9f4f2af7. It has no Bun branch, so this ticket starts on 559's
   helper, and its fail-first runs under Bun as well as Node.
+- 2027-01-02: the fast unit case (a spied `fetch`, under Bun and Node)
+  was added to Done-when at the coordinator's request. It is the same
+  layer main-18 uses for `longFetch`.
