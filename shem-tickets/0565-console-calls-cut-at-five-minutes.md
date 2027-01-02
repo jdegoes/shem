@@ -78,3 +78,11 @@ limit of Node's ends it. Requests with a bound of their own keep it.
 - 2027-01-02: the fast unit case (a spied `fetch`, under Bun and Node)
   was added to Done-when at the coordinator's request. It is the same
   layer main-18 uses for `longFetch`.
+- 2027-01-02: Shem 562 landed at 0a364cc98. The CLI's `--url` requests
+  go through `longFetch`, and its LF0 case shows Node's built-in
+  `fetch` honours an npm-undici `Agent` as its dispatcher. Ticket 563
+  is reshaped: `Http.provider` keeps the runtime's `fetch`, and Node
+  programs pass `longFetch` from `shem/node`. So the move this plan
+  names probably imports from `shem/node`, not `shem/internal/fetch`;
+  check that when 563 lands. The move waits on ticket 577, which adds
+  Bun (`timeout: false`) to `longFetch`.
