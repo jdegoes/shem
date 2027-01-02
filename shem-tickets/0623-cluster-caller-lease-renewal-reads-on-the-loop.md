@@ -21,7 +21,7 @@ a call's record. Ticket 527's profile was rerun on 577's build
 loaders), on 2027-01-02. It shows:
 
 - No stall over 50 ms from any of the reads 577 moved. Before 577,
-  the same four runs had 18 read stalls. 11 came from those callers
+  the same four runs had 18 read stalls. 13 came from those callers
   (dist lines 610, 1356 and 1406 of the measured build), up to 383 ms.
 - 12 read stalls, all from one caller that 577 did not move: the
   caller's lease renewal, `renew` in `shem-cluster.ts`. Each lease
@@ -29,7 +29,7 @@ loaders), on 2027-01-02. It shows:
   the loop, to see whether the lease was lost. The stalls were 501.8,
   291.4, 146.1, 128.3, 97.0, 94.2, 85.0, 73.9, 72.0, 65.8, 54.2 and
   53.8 ms.
-- Before 577 the same read had 7 of the 18 read stalls (dist line
+- Before 577 the same read had 5 of the 18 read stalls (dist line
   1326, up to 217.2 ms). Inference, not shown: with the other reads
   off the loop, this one now meets the slow pages alone.
 - The 2 write stalls (178.3 and 107.4 ms) are the writing
