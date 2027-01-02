@@ -42,7 +42,7 @@
     "gates-hang": {"oks": 1, "wall": 17.4, "cpu": 1.3, "kind": "timer", "deadline": 204, "phase": "liveness"},
     "gates-close": {"oks": 1, "wall": 1, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "gates-stall": {"oks": 1, "wall": 0.3, "cpu": 0.3, "kind": "cpu", "deadline": 204},
-    "gates-derive": {"oks": 14, "wall": 66.5, "cpu": 8.4, "kind": "timer", "deadline": 204, "phase": "liveness"},
+    "gates-derive": {"oks": 15, "wall": 66.5, "cpu": 8.4, "kind": "timer", "deadline": 204, "phase": "liveness"},
     "group-commit": {"oks": 4, "wall": 2.8, "cpu": 0.5, "kind": "timer", "deadline": 204},
     "synchronous": {"oks": 5, "wall": 0.8, "cpu": 0.4, "kind": "cpu", "deadline": 204},
     "group-crash:fast": {"oks": 1, "wall": 153.9, "cpu": 1.4, "kind": "timer", "deadline": 785},

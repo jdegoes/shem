@@ -508,8 +508,12 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     const start = performance.now()
     // (at \`slot\` until the test has measured its hold and set its slot: at the sampler's first, 30 ms, its first
     // second of commits on GD8 held the lock a third of the time, and moved E 21%)
-    let cur = ${slot}, edge = start, w = ${slot}
-    process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) { const m = /^d ([0-9.]+)$/.exec(l); if (m) cur = Number(m[1]) } })
+    let cur = ${slot}, edge = start, w = ${slot}, timer
+    // (a slot in progress that ends later than one begun now at the new slot is cut, and one begun now, ticket 621: an
+    // early reading of ρ near 1, from a few samples, set slots of 9 to 95 s, and a slot kept for its whole length from
+    // its start gave GD11's committer 2 commits in 20 s. GD15)
+    const reslot = () => { const now = performance.now(); if (edge + w > now + cur) { clearTimeout(timer); edge = now; w = cur; next() } }
+    process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) { const m = /^d ([0-9.]+)$/.exec(l); if (m) { cur = Number(m[1]); reslot() } } })
     // (one flight: asked for at once, and again every ${ASK_EVERY} ms until taken; the probe measures how long a commit
     // asked promptly waits, not its own pacing. In SQLite's busy handler it missed the gaps between the runners'
     // commits and waited up to 93 s, ticket 27 under load; with a pause doubling to 50 ms it misses them as well, GD3)
@@ -544,7 +548,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
       const attempt = () => { if (mine === flight && inFlight && !take()) after(${ASK_EVERY}, attempt) }
       attempt()
     }
-    const next = () => { const due = edge + Math.random() * w; setTimeout(() => begin(), Math.max(0, due - performance.now())) }
+    const next = () => { const due = edge + Math.random() * w; timer = setTimeout(() => begin(), Math.max(0, due - performance.now())) }
     const begin = () => {
       if (!inFlight) { flightW = w; once() }
       // (the next slot still ahead: slots passed while a commit stopped the loop have none)

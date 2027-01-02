@@ -173,6 +173,42 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   return `${gauge.summary()}; held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late()} not counted (state not known)`
 }).pipe(Effect.scoped))
 
+// (GD15: the committer keeps to its slot as it is now, by order, ticket 621. The holder holds the file for the probe's
+// first 1.5 s, so ρ reads near 1 from its first few samples and the committer's slot, the probe's own hold over its
+// share over 1 − ρ taken at least 0.05, is 20 holds over the share: 9 to 95 s, read 0.2 to 0.65 s in, in GD11's runs.
+// A slot kept for its whole length from its start then gave 2 commits in 20 s. A slot of the committer's holds one commit
+// begun in it, unless one is still in flight, so over the last 10 s, at its longest slot then, F, it began at least
+// ⌊10 s / F⌋ − 1: a slot cut by the window's each end, and one in flight)
+await check("GD15 a committer whose slot was set long by an early reading keeps to its slot as it is now", Effect.gen(function* () {
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "early.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  // (GD2's holder, 60 ms held in every 150, its first hold 1,500 ms, said as it begins it)
+  const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 600000")
+    const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    db.exec("begin immediate"); db.exec("insert into w values (1)"); console.log("on"); wait(1500); db.exec("commit")
+    for (;;) { wait(90); db.exec("begin immediate"); db.exec("insert into w values (1)"); wait(60); db.exec("commit") }`], { stdio: ["ignore", "pipe", "inherit"] })),
+    (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
+  const gauge = probe(file, 25, 3, false, "full", 60)
+  const t0 = performance.now()
+  let early = 0, late = 0
+  while (performance.now() - t0 < 20_000) {
+    yield* Effect.sleep("100 millis")
+    const f = gauge.flightSlot(), t = performance.now() - t0
+    if (t < 2_000) early = Math.max(early, f)
+    if (t >= 10_000) late = Math.max(late, f)
+  }
+  const from = performance.timeOrigin + t0 + 10_000
+  const begun = gauge.flights().filter((x) => x.asked >= from).length
+  const least = Math.floor(10_000 / late) - 1
+  setup(early > 2_000, `the early hold set the committer's slot to ${Math.round(early)} ms in its first 2 s, not past them`)
+  assert.ok(begun >= least, `the committer began ${begun} commits in the last 10 s, where its slots, at most ${Math.round(late)} ms then, begin at least ${least}; its slot read ${Math.round(early)} ms early on`)
+  return `${begun} commits begun in the last 10 s, at least ${least} at its slots of at most ${Math.round(late)} ms then; its slot read ${Math.round(early)} ms early on`
+}).pipe(Effect.scoped))
+
 await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as disk load holds them, the probe's ρ is the fraction of the time the lock was held, the probe's own holds with the other's, within 4 binomial σ", Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "own.db")
@@ -199,7 +235,12 @@ await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as
   // after that sample, in the rest of the slot, was where no sample of the slot fell: ρ read 0.04 to 0.09 low, and
   // counted (`r`, ticket 596) 0.013 high. Made apart from the samples, the sampler finds them held where they are)
   const gauge = probe(file, 25, 3, false, "full", 60)
-  yield* Effect.sleep("20 seconds")
+  const t0 = performance.now()
+  let longest = 0, longestAt = 0
+  while (performance.now() - t0 < 20_000) {
+    yield* Effect.sleep("100 millis")
+    if (gauge.flightSlot() > longest) { longest = gauge.flightSlot(); longestAt = performance.now() - t0 }
+  }
   const rho = gauge.rho(), n = gauge.n()
   const to = performance.timeOrigin + performance.now()
   // (the fraction of the window the lock was held, as GD2 reads it: the other's holds said, and the probe's own)
@@ -210,10 +251,13 @@ await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as
   // (the other holds it 0.4 of the time; the probe's own holds, kept within its share, add a few hundredths, enough
   // for ρ to be checked with them: their share is said, and at least 0.02, a commit a second)
   const mine = gauge.ownHeld() / (to - from)
+  // (the committer as it ran: its commits, the lock time per commit and their mean ask to the lock, its slot at the end, ticket 621)
+  const fl = gauge.flights(), meanOf = (xs: ReadonlyArray<number>) => xs.length === 0 ? 0 : xs.reduce((a, x) => a + x, 0) / xs.length
+  const committer = `${gauge.commits()} commits, holding ${(gauge.ownHeld() / Math.max(1, gauge.commits())).toFixed(1)} ms (with its free asks) and asking ${meanOf(fl.map((x) => x.took - x.asked)).toFixed(1)} ms each on average, its slot ${Math.round(gauge.flightSlot())} ms, at most ${Math.round(longest)} ms at ${Math.round(longestAt)} ms, ρ ${rho.toFixed(3)}`
   assert.ok(held > 0.3 && held < 0.97, `the file was held ${held.toFixed(3)} of the time`)
-  assert.ok(mine >= 0.02, `the probe's own commits held the file ${mine.toFixed(3)} of the time`)
+  assert.ok(mine >= 0.02, `the probe's own commits held the file ${mine.toFixed(3)} of the time (${committer})`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, the probe's own commits held 60 ms each, the probe measured ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off (${gauge.state()})`)
-  return `held ${held.toFixed(3)}, the probe's own ${mine.toFixed(3)}, ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ; ${gauge.late()} not counted`
+  return `held ${held.toFixed(3)}, the probe's own ${mine.toFixed(3)} (${committer}), ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ; ${gauge.late()} not counted`
 }).pipe(Effect.scoped))
 
 await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: each commit takes it in the first gap long enough for its asks, as late as its timers fired", Effect.gen(function* () {
