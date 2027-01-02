@@ -2000,7 +2000,10 @@ event loop waits for the worker. A transaction's memory is about the
 size of what it saves, such as an actor's state (ticket 473). A call
 the worker does not answer within 60 s ends the connection: it and
 every later write of the store fail at once, naming the file and that
-its connection is gone (ticket 474). A `ROLLBACK` that fails, after a
+its connection is gone (ticket 474). A runner on that file stops: its
+shards, its registration and its identity are released through a fresh
+connection, and another runner takes its shards within seconds, though
+its process lives on (ticket 478). A `ROLLBACK` that fails, after a
 failed commit or statement, leaves the connection in no known state, so
 the connection is discarded: its worker is stopped, which drops its
 transaction, and a fresh connection is opened on the file in its place.

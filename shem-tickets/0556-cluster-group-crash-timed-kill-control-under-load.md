@@ -1,15 +1,15 @@
 ---
 id: 556
 title: "Cluster: group-crash's control finds over 5% of its timed workloads' runs not killed under load"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: unassigned
+assignee: agent-ae3e45c1ff0b4a32a
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1092]
+resolution: "fixed by ticket 310: group-crash's workloads are ordered, not timed, and each run not killed is judged by its own calls; the share bound is gone"
+closed_by: agent-ae3e45c1ff0b4a32a
 ---
 
 ## Problem
@@ -56,3 +56,21 @@ node:sqlite's writes or group-crash's workloads.
 
 - group-crash's control gives its verdict from each run's own calls,
   with no share bound, and passes beside a full suite.
+
+## Log
+
+- 2027-01-01: closed by ticket 310's landing (decision 1092), which was
+  already on its branch when this was filed. group-crash no longer has
+  timed workloads. Its holds and interrupts happen in order: the lock
+  holder lets go after 1 or 2 refused tries, and each interrupt comes
+  at a point the member reaches. The one-in-20 share bound is removed,
+  not raised. Each run not killed is judged by its own calls: it must
+  have made fewer calls than its kill point (`made < at`), as the
+  untimed workloads were. Each hold and interrupt point must also be
+  met in its workload's run with no fault (the coverage check), so
+  every point is reached. The fail-first in ticket 310 stands: the
+  ordered child with the old untold hooks fails the coverage, and the
+  mutants `asked-untold` and `grouped-untold` are caught exactly.
+  Slowing a holder can no longer lower a run's calls, since the calls
+  no longer depend on the clock. Cluster's properties on 310's branch
+  are that landing's verdict.

@@ -77,9 +77,16 @@ export function sqliteWorker(): void {
     }
   }
 
-  port.on("message", (m: { readonly op: Op; readonly sync: boolean }) => {
+  // (`fail`, tests only: the op's failure as the main thread's test hook gave it, answered in its turn without the op
+  // being made, so that a failed COMMIT leaves its transaction open, as many of SQLite's do, ticket 554)
+  port.on("message", (m: { readonly op: Op; readonly sync: boolean; readonly fail?: Extract<Answer, { readonly ok: false }>["error"] }) => {
     let answer: Answer
-    try { answer = { ok: true, value: run(m.op), tx: db?.isOpen === true && db.isTransaction } } catch (e) {
+    if (m.fail !== undefined) {
+      // (a COMMIT held, `hold`: its failure answered once the hold is over, as a busy disk's would be)
+      if (hold > 0 && m.op.t === "exec" && /^\s*commit\b/i.test(m.op.sql)) { const ms = hold; hold = 0; sleep(ms) }
+      answer = { ok: false, error: m.fail, tx: db?.isOpen === true && db.isTransaction }
+    }
+    else try { answer = { ok: true, value: run(m.op), tx: db?.isOpen === true && db.isTransaction } } catch (e) {
       const x = e as { message?: string; errcode?: number; code?: string; errstr?: string }
       answer = { ok: false, error: { message: String(x?.message ?? e), ...(x?.errcode !== undefined ? { errcode: x.errcode } : {}), ...(x?.code !== undefined ? { code: x.code } : {}), ...(x?.errstr !== undefined ? { errstr: x.errstr } : {}) }, tx: db?.isOpen === true && db.isTransaction }
     }

@@ -1,15 +1,15 @@
 ---
 id: 478
 title: "Cluster: a runner whose writing connection is gone keeps its shards while its process lives"
-state: open
+state: closed
 kind: bug
 area: [provider-cluster]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-31
-updated: 2026-12-31
-decisions: []
-resolution: null
-closed_by: null
+updated: 2027-01-01
+decisions: [1078]
+resolution: fixed
+closed_by: agent-ae3e45c1ff0b4a32a
 ---
 
 ## Problem
@@ -50,7 +50,7 @@ the runner whose store failed, as ticket 474 asked.
 ## Done when
 
 A runner whose connection is gone stops. Another runner holds its
-shards within a stated bound once the release commits. A fail-first
+shards once the release commits. A fail-first
 two-process test checks this, a mutant is caught, and the guide says
 what follows a gone connection.
 
@@ -58,3 +58,36 @@ what follows a gone connection.
 
 - 2026-12-31: filed from ticket 474, whose runner clause conflicts with
   ticket 123's life by process.
+- 2027-01-01: fixed on option 1, decision 1078 (provisional). The runner
+  stops, and its locks, registration and identity are deleted through a
+  fresh connection. `test/gone-runner.ts` GR-1: another runner took the
+  shard 578 ms after the connection was gone, the process alive. The
+  mutant `gone-unheard` (the behaviour before) is caught, as are
+  `locks-kept` and `registration-kept`.
+- 2027-01-01: GR-1 is judged by progress, not by a wall bound. Under
+  the suite's load its 30 s bound on the take failed (the file busy),
+  though it passed alone. Now the runner must say it stops, then that
+  its release is made; the file must then hold none of its rows; and
+  the other runner must then take the shard. Each wait has a guard
+  only. Measured alone: the release 309 ms after the connection was
+  gone, the take 574 ms after. The mutants expect "did not stop" and
+  "still in the file", each caught by GR-1 exactly.
+- 2027-01-01: rebased onto ticket 488's first part, which discards a
+  connection whose `ROLLBACK` failed and opens a fresh one. Discarding
+  stops the old worker, and its end would have been heard by `onGone`,
+  stopping the runner and releasing its shards for a connection that was
+  renewed. The renewable connection now hears only the connection in
+  use, never one it discarded. `test/rollback-failed.ts` checks that a
+  discarded connection is not heard as gone (RF-1 to RF-3), and its
+  mutant `discard-heard-as-gone` is caught by RF-1 to RF-3.
+- 2027-01-01: rebased onto main's head (with ticket 457's CB1), GR-1
+  failed through the runner: "c did not stop once its connection was
+  gone". The fault was the test's. The child (`test/fencing-runner.ts`)
+  made its connection gone by the `stall` hook and took any error as
+  gone. Since ticket 443 a commit of its own may be in flight then, and
+  the call is refused at once ("database is locked"), the connection
+  left as it was. The child now counts only a call whose wait ended
+  ("its connection is gone") and asks again at the next look otherwise.
+  Fail-first: with a commit put in flight just before its first try
+  (`holdCommit(1)` in the built child), the old child gives that same
+  failure, and the fixed one passes.

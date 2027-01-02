@@ -346,16 +346,29 @@ delivers it to the runner that holds the actor's shard.
   connection is gone. Kept open, each later call waited its own 60 s
   again (240 s in one saturated run), and the late answer could be
   read as the next call's (ticket 474, decision 1074,
-  `test/conn-gone.ts`). The runner on such a file keeps its shards
-  while its process lives (ticket 478). A `ROLLBACK` that fails (after
-  a failed commit, in a group's commit, a write made alone or a store
-  batch, or a transaction's own) discards the connection: its worker is
-  stopped, dropping its transaction, and a fresh connection is opened
-  on the file, with the same pragmas, in its place; meanwhile the file
-  is busy to the process, as during a commit. Swallowed, as before, the
-  transaction stayed open: the next statement was answered ok inside
-  it, never committed, and the next `BEGIN` was refused as nested
-  (ticket 488, decision 1080, `test/rollback-failed.ts`). A commit is
+  `test/conn-gone.ts`). The runner on such a file stops: it keeps no
+  shard, and its locks, its registration and its identity are deleted
+  through a fresh writing connection of its own, tried again while the
+  file is busy. Another runner then takes its shards within seconds
+  (578 ms in one run), though its process lives on. Kept, a live
+  process's runner kept its shards while it lived, as a runner's life
+  is its process's (ticket 123), and their entities were unreachable
+  (ticket 478, decision 1078, `test/gone-runner.ts`). A `ROLLBACK` that
+  fails (after a failed commit, in a group's commit, a write made alone
+  or a store batch, or a transaction's own) discards the connection:
+  its worker is stopped, dropping its transaction, and a fresh
+  connection is opened on the file, with the same pragmas, in its
+  place; meanwhile the file is busy to the process, as during a commit.
+  A connection discarded so is not gone: its runners go on, on the
+  fresh one. Swallowed, as before, the transaction stayed open: the
+  next statement was answered ok inside it, never committed, and the
+  next `BEGIN` was refused as nested (ticket 488, decision 1080,
+  `test/rollback-failed.ts`). A failed
+  commit is rolled back as its failure is answered, before anything else
+  may use the connection, and its turn is let go by the commit itself,
+  so a caller interrupted while its commit is made leaves no transaction
+  open behind it (ticket 554, decision 1184,
+  `test/interrupted-commit.ts`). A commit is
   made off the loop, and a store write is answered once its commit has
   landed, so a write never completes synchronously. While a commit of
   the process is being made, the file is busy to the process's other
@@ -1253,6 +1266,16 @@ between its tries made its next try raw inside it), and after a
 failing disk the connection is left in no transaction. Each case fails
 on a mutant of the code it guards. A run that is not killed must have
 made fewer calls than its kill point; each run says how many it made.
+The other process lets its lock go, and each member is interrupted, at
+a point the workload reaches in order, never after a delay: once the
+workload has made 1 or 2 refused tries of its `BEGIN`, and, for a
+member, as it waits in the connection's queue, as it is given the
+connection, after its first statement, or as its answer waits for its
+group's commit (the provider's test hooks `asked`, `conn`, `statement`
+and `grouped`). Each point is a class: four workloads give each of six
+members each point once, and the check fails if a class was not met
+(ticket 310, decision 1092). Timed, as before, they covered
+interleavings by chance, and about 6% of their runs went unkilled.
 Even writes queued at once group by the clock, since a group closes
 once open 100 ms: with every call slowed 10 ms, as on a starved CPU,
 the `group` workload made 53 to 57 calls against 41. So a first run

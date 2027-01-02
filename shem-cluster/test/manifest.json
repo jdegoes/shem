@@ -57,6 +57,8 @@
     "worker-start": {"oks": 2, "wall": 6, "cpu": 8, "kind": "cpu", "deadline": 60},
     "conn-gone": {"oks": 2, "wall": 6, "cpu": 2, "kind": "timer", "deadline": 60},
     "rollback-failed": {"oks": 3, "wall": 3, "cpu": 2, "kind": "timer", "deadline": 60},
+    "gone-runner": {"oks": 1, "wall": 12, "cpu": 3, "kind": "timer", "deadline": 204},
+    "interrupted-commit": {"oks": 2, "wall": 1, "cpu": 1, "kind": "timer", "deadline": 60},
     "store-close": {"oks": 2, "wall": 4, "cpu": 1, "kind": "timer", "deadline": 60},
     "protocol-boundary": {"oks": 5, "wall": 10, "cpu": 3, "kind": "timer", "deadline": 120},
     "deploys": {"oks": 14, "wall": 72, "cpu": 7, "kind": "timer", "deadline": 204},

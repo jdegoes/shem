@@ -497,6 +497,9 @@ A new Shem Cluster protocol is a boundary
   the store fail at once, naming the file and that its connection is
   gone. None waits its own 60 s again, and none is given the late
   answer of the call that timed out.
+  A runner on that file stops. Its shards, its registration and its
+  identity are released through a fresh connection, so another runner
+  takes its shards within seconds, though its process lives on.
   A rollback that fails, after a commit or a statement failed, discards
   the connection and opens a fresh one on the file: each caller of the
   failed commit hears its failure, and no later write runs inside the

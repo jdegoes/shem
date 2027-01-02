@@ -16,8 +16,10 @@
  * agrees with the file, read on a connection of its own, and the connection was renewed. Its control, the same with
  * only the `COMMIT` failed, agrees too. On main's build before this ticket each case answered the later statement ok
  * and lost it, refused the later transaction as nested, and never answered the later `Store` write.
+ * A connection discarded so is not heard as gone (ticket 478's `onGone`, which stops a runner).
  * Its mutants (test/rollback-failed-mutants.mjs): `rollback-swallowed` swallows a failed `ROLLBACK` as before;
- * `conn-reused-after-failed-rollback` keeps using the connection whose `ROLLBACK` failed.
+ * `conn-reused-after-failed-rollback` keeps using the connection whose `ROLLBACK` failed; `discard-heard-as-gone`
+ * tells the discarded connection's end as the connection gone.
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
@@ -34,13 +36,16 @@ import { tempDir } from "./temp.js"
 /** The failures armed: the next `COMMIT` and the next plain `ROLLBACK`, each failed once, before it is made. */
 const armed = { commit: false, rollback: false }
 let renewed = 0
+const heardGone = new Set<string>()
 const ioError = (what: string) => Object.assign(new Error(`disk I/O error (injected, ${what})`), { errcode: 10, code: "ERR_SQLITE_ERROR" })
 ;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
   statement: (c: { readonly sql: string }) => {
     if (armed.commit && /^\s*commit\s*$/i.test(c.sql)) { armed.commit = false; throw ioError("commit") }
     if (armed.rollback && /^\s*rollback\s*$/i.test(c.sql)) { armed.rollback = false; throw ioError("rollback") }
   },
-  renewed: () => { renewed++ }
+  renewed: () => { renewed++ },
+  // (the files whose connection was heard gone, ticket 478's `onGone`: a runner that hears it stops)
+  opened: (path: string, db: { readonly onGone: (f: (why: Error) => void) => void }) => { db.onGone(() => { heardGone.add(path) }) }
 }
 
 /** The most a write may take to be answered here (ms): on a connection left inside a transaction, a Store write is
@@ -109,6 +114,8 @@ const run = (file: string, which: Case, rollback: boolean) => Effect.gen(functio
   assert.deepEqual(wrong, [], wrong.join("; "))
   if (rollback) assert.ok(renewed > before, "the connection whose ROLLBACK failed was not renewed")
   else assert.equal(renewed, before, "the connection was renewed though no ROLLBACK failed")
+  // (discarded and renewed, the connection is not gone: its runners would stop, releasing their shards, ticket 478)
+  assert.ok(!heardGone.has(file), "the connection discarded was heard as gone, though a fresh one was opened in its place")
   yield* Scope.close(scope, Exit.void)
 })
 

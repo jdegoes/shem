@@ -3,11 +3,14 @@
  * and `Store`, and counts every call on the provider's writing connection (each `exec`, and each prepared statement's
  * `run`, `all` and `get`, heard through its test hook `statement`: ticket 443 moved the connection into a worker) from
  * the workload's start. At the `at`th call it is killed (`kill`: SIGKILL, as it is about to make it), or
- * the call fails as a disk's I/O error would (`fault`: a `COMMIT`, or a statement, before it is made; any other call is
- * made). A run that ends (`at` 0, or past its last call) prints how many calls it made. Each answer is written to the answers file
+ * the call fails as a disk's I/O error would (`fault`: a `COMMIT`, or a statement, not made; any other call is made).
+ * A `COMMIT` made off the loop is answered failed by the connection's worker, in its turn, so the failure is in flight
+ * until then, as a real one is (the provider's hook, ticket 554: before it, the hook's throw failed it before it was
+ * asked, and other work ran before its failure was heard, which a real failure never lets happen). A run that ends (`at` 0, or past its last call) prints how many calls it made. Each answer is written to the answers file
  * the moment it is heard (`ok <key>`, or `refused <key>`, with ` unique` if refused by a unique constraint alone, as a
  * typed failure: one that is also a defect, a failed commit's, tells its caller nothing of a duplicate); once the workload has ended, a last transaction writes the row
- * `final` (a connection left inside a transaction loses it).
+ * `final` (a connection left inside a transaction loses it). Each point met, a write interrupted at its own or the
+ * holder let go after the workload's tries, is printed `met <key> <point>` or `met tries <k>` (ticket 310).
  *
  * Usage: node group-crash-child.js <file> <answers file> <variant> <kill|fault> <at>
  */
@@ -20,12 +23,44 @@ import * as ShemCluster from "../src/shem-cluster.js"
 import { dupOf, VARIANTS, type Write } from "./group-crash.js"
 import { childWrites } from "./writes.js"
 
+import { existsSync, writeFileSync } from "node:fs"
 const [file, answersFile, variant, mode, atArg] = process.argv.slice(2) as [string, string, string, "kill" | "fault", string]
 const at = Number(atArg)
 const v = VARIANTS[variant]!
 const answers = openSync(answersFile, "a")
 let calls = 0, counting = false
-const counted = (c: { readonly kind: string; readonly sql: string }) => {
+// (the holder let go once the workload has made `v.tries` tries of a `BEGIN` refused for it: at the next, before it is
+// made, it is told to, and that try waits until it has. The `BEGIN`s made while it holds the lock are the refused ones)
+const release = `${file}.release`, released = `${file}.released`
+let begins = 0, letGo = false
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const tries = (c: { readonly kind: string; readonly sql: string }) => {
+  if (v.tries === undefined || letGo || c.kind !== "exec" || !/^\s*begin\s+immediate\b/i.test(c.sql)) return
+  if (++begins <= v.tries) return
+  letGo = true
+  writeFileSync(release, "")
+  const until = Date.now() + 30_000
+  while (!existsSync(released)) { if (Date.now() > until) throw new Error("the holder did not let the lock go"); sleepSync(2) }
+  console.log(`met tries ${begins - 1}`)
+}
+// (each write's fiber, as it starts, and the writes interrupted, once each, at their point)
+const byFiber = new Map<unknown, number>()
+const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+const hit = new Set<number>()
+// (a fiber told by the hook, else the write's own, once it is forked: one met before its fork returned waits for it)
+const waiting = new Set<number>()
+const interruptAt = (i: number | undefined, point: string, fiber?: unknown) => {
+  if (!counting || i === undefined || v.writes[i]?.interrupt !== point || hit.has(i)) return
+  hit.add(i)
+  console.log(`met ${v.writes[i]!.key} ${point}`)
+  const f = (fiber ?? fibers[i]) as Fiber.Fiber<unknown, unknown> | undefined
+  if (f === undefined) waiting.add(i)
+  else Effect.runFork(Fiber.interrupt(f))
+}
+const counted = (c: { readonly kind: string; readonly sql: string; readonly params?: ReadonlyArray<unknown> }) => {
+  if (counting) tries(c)
+  // (a write's first statement: the one that carries its key)
+  if (counting && c.kind !== "exec") { const i = v.writes.findIndex((w) => w.interrupt === "body" && (c.params ?? []).includes(w.key)); if (i >= 0) interruptAt(i, "body") }
   {
     if (counting && ++calls === at) {
       if (mode === "kill") process.kill(process.pid, "SIGKILL")
@@ -70,36 +105,39 @@ const make = (w: Write): Effect.Effect<unknown, unknown> => {
   }
 }
 // (another process holding the file's write lock as the workload begins, and saying it waits its turn: the workload's
-// first writes wait for it between tries, lending the connection to plain reads)
-const holder = v.held === undefined ? undefined : await new Promise<ReturnType<typeof spawn>>((resolve) => {
+// first writes wait for it between tries, lending the connection to plain reads; it lets the lock go once told to,
+// after the workload's tries, `tries`)
+const holder = v.tries === undefined ? undefined : await new Promise<ReturnType<typeof spawn>>((resolve) => {
   const p = spawn(process.execPath, [...childWrites(`
+    const { existsSync, writeFileSync } = await import("node:fs")
     const db = writer(${JSON.stringify(file)})
     await whenFree(db, () => db.exec("begin immediate")); db.exec("insert into t (k) values ('held')"); console.log("held")
-    setTimeout(() => { db.exec("commit"); db.close(); process.exit(0) }, ${v.held})`)], { stdio: ["ignore", "pipe", "inherit"] })
+    const parent = process.ppid
+    const look = setInterval(() => {
+      // (its parent killed at a call, as a kill run does: it ends too, its lock let go, so that no run is left waiting)
+      try { process.kill(parent, 0) } catch { process.exit(0) }
+      if (!existsSync(${JSON.stringify(release)})) return; clearInterval(look); db.exec("commit"); db.close(); writeFileSync(${JSON.stringify(released)}, ""); process.exit(0) }, 2)`)], { stdio: ["ignore", "pipe", "pipe"] })
+  // (its stderr its own pipe, forwarded: inherited, it held the child's open after a kill, and the run waited on it)
+  p.stderr!.on("data", (d) => process.stderr.write(d))
   p.stdout!.once("data", () => resolve(p))
 })
-// (each time the connection is given, in the order the workload's writes were made: the write given it, if marked,
-// is interrupted that moment)
-const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
-let gives = 0
+// (each write interrupted at its point, the provider's test hooks telling each as its fiber reaches it: as it asks for
+// the connection, as it is given it (not lent), and as its answer waits for its group's commit)
 ;(globalThis as { [k: symbol]: unknown })[Symbol.for("shem/cluster/testing")] = {
   statement: counted,
-  conn: (_queue: string, lent: boolean) => {
-    if (!counting || lent) return
-    const i = gives++
-    if (v.writes[i]?.interrupt === "given" && fibers[i] !== undefined) Effect.runFork(Fiber.interrupt(fibers[i]!))
-  }
+  asked: (fiber: unknown) => { interruptAt(byFiber.get(fiber), "queued", fiber) },
+  conn: (_queue: string, lent: boolean, _asked: number, _given: number, _order: number, fiber: unknown) => { if (!lent) interruptAt(byFiber.get(fiber), "given", fiber) },
+  grouped: (fiber: unknown) => { interruptAt(byFiber.get(fiber), "member", fiber) }
 }
 counting = true
 await Effect.runPromise(Effect.gen(function* () {
-  for (const w of v.writes) {
-    const f = yield* Effect.forkChild(Effect.tap(Effect.exit(make(w)), (x) => Effect.sync(() => {
+  for (const [i, w] of v.writes.entries()) {
+    const f = yield* Effect.forkChild(Effect.tap(Effect.exit(Effect.withFiber((self) => { byFiber.set(self, i); return make(w) })), (x) => Effect.sync(() => {
       if (process.env.GROUP_CRASH_TRACE && Exit.isFailure(x)) console.error(`${w.key}: ${String(x.cause).replace(/\s+/g, " ").slice(0, 500)}`)
       if (!Exit.hasInterrupts(x)) writeSync(answers, `${Exit.isSuccess(x) ? "ok" : "refused"} ${w.key}${Exit.isFailure(x) && /UNIQUE/.test(String(x.cause)) && !/Die\(/.test(String(x.cause)) ? " unique" : Exit.isFailure(x) && /within a transaction/.test(String(x.cause)) ? " nested" : ""}\n`)
     })))
-    fibers.push(f)
-    // (interrupted as soon as it waits: in the queue, handed the connection, or in its group)
-    if (typeof w.interrupt === "number") yield* Effect.forkChild(Effect.andThen(Effect.yieldNow, Effect.andThen(Effect.sleep(w.interrupt), Fiber.interrupt(f))))
+    fibers[i] = f
+    if (waiting.delete(i)) Effect.runFork(Fiber.interrupt(f))
     // (one at a time: a group of one member each)
     if (v.serial) yield* Fiber.await(f)
   }
