@@ -7,8 +7,10 @@
  * sqlite-worker.ts); here the worker holds the next commit `HOLD` ms, as a busy disk would:
  * - CO-1 a `Store` write waits for its commit (its control: it completes only once the hold is over), while the loop
  *   keeps ticking (no gap over `GAP` ms) and a timer set meanwhile fires within `GAP` ms of its time;
- * - CO-2 on a host, while a commit is held, its HTTP port, asked from another process, answers within `GAP` ms, and
- *   a call whose turn changes its actor's state answers once the hold is over (its control);
+ * - CO-2 on a host, while a commit is held, its HTTP port, asked from another process, answers within `GAP` ms, the
+ *   loop never stops for as long as the commit is held (a commit on the loop stops it for the whole hold; a gap the
+ *   machine's load makes is no fault, ticket 457), and a call whose turn changes its actor's state answers once the
+ *   hold is over (its control);
  * - CO-3 a test's own write to the file (`whenFreeForTesting`, on a `writerForTesting` connection) that meets the held
  *   commit's lock waits for it, the loop running (no gap over `GAP` ms), and is made once the commit is, never refused
  *   for the lock: the rule the store's writes keep, for every writer to the file. Its control: a plain write meets the
@@ -155,9 +157,16 @@ const co2 = check("CO-2 on a host, while a commit is held off the loop, its HTTP
   const answer = yield* Fiber.join(call)
   const gap = loop.stop()
   const quick = yield* Fiber.join(probe)
-  assert.ok(quick < GAP, `the HTTP port answered after ${Math.round(quick)} ms while the commit was held`)
-  assert.ok(late < GAP, `a 200 ms timer fired ${Math.round(late)} ms late while the commit was held`)
-  assert.ok(gap < GAP, `the event loop stopped for ${Math.round(gap)} ms while the commit was held`)
+  // (each claim judged, all said: a commit on the loop fails them all)
+  // (the loop's gap against the hold, not `GAP`: held on the loop, the commit stops it for the whole hold, a gap of
+  // `HOLD` or more; a gap shorter than that is the machine's load stopping the process, ticket 457, where a loaded run
+  // failed "stopped for 1521 ms" with the port answering on time)
+  const faults = [
+    ...(quick < GAP ? [] : [`the HTTP port answered after ${Math.round(quick)} ms while the commit was held`]),
+    ...(late < GAP ? [] : [`a 200 ms timer fired ${Math.round(late)} ms late while the commit was held`]),
+    ...(gap < HOLD ? [] : [`the event loop stopped for ${Math.round(gap)} ms while the commit was held, as long as the hold (${HOLD} ms)`])
+  ]
+  assert.deepEqual(faults, [], faults.join("; "))
   assert.ok(answer.ms < 30_000, "the call was never answered")
   assert.equal(bodyOf(answer.text), "8", `the call answered ${JSON.stringify(answer.text.slice(-80))}, not its turn's 8`)
   assert.ok(answer.ms >= HOLD * 0.8, `the control: the call answered after ${Math.round(answer.ms)} ms, before the commit's hold (${HOLD} ms) was over`)

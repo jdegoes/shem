@@ -536,3 +536,23 @@ or not (a liveness failure).
   - New mutant `stall-late` (`store-busy-mutants.mjs`): the write of no
     shard refused 300 ms past its lease. It fails exactly SB-4 ("turns
     of the event loop ran past the lease").
+- 2027-01-01: agent-459: commit-off-loop CO-2's loop gap is fixed: the
+  check was wrong. Its claim is that a commit held in the worker does
+  not stop the event loop. It judged that by a fixed 1 s gap, which a
+  loaded machine stopping the whole process also makes ("stopped for
+  1521 ms" in 505's suite, with the port answering on time). Held on
+  the loop, the commit stops it for the whole hold (the worker's
+  synchronous wait of `HOLD`, 3 s), a gap of `HOLD` or more. So CO-2
+  now judges the gap against the hold, not a wall. Its three claims
+  (the port's answer, the timer, the gap) are all judged and all said
+  in one failure. The port's and the timer's 1 s bounds are unchanged.
+  - Fail-first (`/Users/john/.tmp/agent-459/t457co/ff/`): the test
+    process and its HTTP probe were stopped together once, for 1,500
+    ms, 800 ms into the hold. The old check failed 3 of 3 in the
+    suite's words ("stopped for 1517 ms", 1504, 1509); the new one
+    passed 3 of 3, the port and the timer on time.
+  - New mutant `commit-on-loop-gap` (`commit-off-loop-mutants.mjs`, the
+    commit on the loop, as `commit-on-loop-http`): caught by CO-2's
+    gap claim ("as long as the hold"), with the same exact set.
+  - This ticket's list is done with this item, and pre-read's PR4
+    (the ninth item, a runner deadline) stays.
