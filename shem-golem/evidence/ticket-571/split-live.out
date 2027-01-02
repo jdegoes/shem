@@ -1,0 +1,17 @@
+# 22:49:49 installed at 7b38f0554
+# queued as 000000000298.98630, behind 000000000294.36419 Fri Jan  1 22:49:49 EST 2027
+# 00:38:53 locks taken, load { 19.63 21.90 23.40 }
+# 00:39:25 built and reinstalled
+# 00:42:22 bare exit 0
+# 00:46:58 counters exit 0
+{"phase":"bare","at":0,"rssMiB":5276,"note":"start","agents":{"ShemSender":16,"ShemLog":10,"ShemOtherSender":16}}
+{"phase":"bare","at":9251,"rssMiB":9058,"note":"40 made","perMiB":94.5,"medianMs":209}
+{"phase":"bare","idleS":60,"rssMiB":8379,"perMiB":77.6}
+{"phase":"bare","note":"agents this phase made, by type","listing":0,"made":{"ShemLog":40},"instances":40,"perInstanceMiB":77.6}
+ok - rss-split bare
+{"phase":"counters","at":0,"rssMiB":2493,"note":"start","agents":{"ShemSender":16,"ShemLog":10,"ShemOtherSender":16}}
+{"phase":"counters","at":61764,"rssMiB":11440,"note":"40 made","perMiB":223.7,"medianMs":1020}
+{"phase":"counters","idleS":60,"rssMiB":11085,"perMiB":214.8}
+{"phase":"counters","note":"agents this phase made, by type","listing":0,"made":{"ShemInbox":16,"ShemWaker":40},"instances":56,"perInstanceMiB":153.4}
+ok - rss-split counters
+# 00:46:58 done

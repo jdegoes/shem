@@ -251,6 +251,16 @@ or releases it under its own limit: each kind's peak was its end,
 10 s settled. That decides what the 95 MiB waker really costs, and it
 is ticket 571.
 
+Ticket 571 measured it (2027-01-02): any idle agent instance costs
+about 78 MiB, and a counter with its waker and its share of the pool's
+inboxes 215 MiB. The waker is about one instance's floor, not the 95 MiB
+estimated. Nothing was released over 300 s idle.
+Golem keeps an idle agent for `active_agents.ttl`, 8 h by default
+(G02). Under a 6 GiB limit, new counters failed with an out-of-memory
+502 on the ephemeral router before anything was evicted (G60). So a
+waker costs its memory for hours. Decision 1291 rests on exactness and
+stands; the cost is recorded here for John's review of it.
+
 ## Rank
 
 After the open fault tickets. This is design, not a fault, and is not
@@ -271,3 +281,5 @@ worked until those are done.
   weighed against it, at the coordinator's request, and is not exact
   on Golem: decision 1291, no change; ticket 571 measures whether Golem
   releases an idle instance's memory.
+- 2027-01-02: ticket 571's numbers added under "Decided" (agent a823):
+  no release over 300 s idle; near the limit, G60's failures first.
