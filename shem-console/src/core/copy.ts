@@ -171,6 +171,8 @@ export const copy = {
       budget: "Budget",
       /** A loop harness's spend (ticket 551), worded as `shem inspect` prints it. */
       steps: (steps: number, limit: number) => `${steps} of ${limit} ${limit === 1 ? "step" : "steps"}`,
+      /** Said after a prompt's steps once they reach the limit (ticket 557): the next step fails it. */
+      atLimit: "at limit",
       idle: (limit: number) => `no prompt running, ${limit} ${limit === 1 ? "step" : "steps"} each`,
       noBudget: "no step budget",
       noBudgetWhy: "Only a loop harness (Harness.loop) has a step budget: its maxSteps, which each prompt spends.",

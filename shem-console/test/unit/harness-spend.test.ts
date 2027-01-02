@@ -40,7 +40,7 @@ const CASES = [
   {
     name: "two prompts running", d: harness("s-2", ["p-3", "p-4"], { limit: 16, prompts: [{ handle: "p-3", steps: 3 }, { handle: "p-4", steps: 16 }] }),
     reading: { _tag: "Steps", limit: 16, prompts: [{ handle: "p-3", steps: 3 }, { handle: "p-4", steps: 16 }] },
-    bars: [["p-3", "3 of 16 steps", "3", "16"], ["p-4", "16 of 16 steps", "16", "16"]], line: null, row: "p-3: 3 of 16 steps · p-4: 16 of 16 steps"
+    bars: [["p-3", "3 of 16 steps", "3", "16"], ["p-4", "16 of 16 steps · at limit", "16", "16"]], line: null, row: "p-3: 3 of 16 steps; p-4: 16 of 16 steps · at limit"
   },
   {
     // (idle: no prompt running; the dialog's case is a prompt the detail saw serving that the spend, read a moment
@@ -95,5 +95,26 @@ describe("the Agent tab's budget and the Interrupt dialog's SPEND row, for each 
       s.emitted(ActorTabsEvents.RequestedInterrupt({ prompts, tools: [], spend: c.row }))
       const dialog = interruptDialogFor({ type: "support", key: c.d.key, prompts, tools: [], spend: c.row }, { connection: INFO })
       assert.deepInclude(dialog.rows.map((r) => [r.label, r.value]), [T.dialog.spend, c.row])
+    }))
+})
+
+// (ticket 557: a prompt at its limit says so in text, in its bar's label and the SPEND row; one below it doesn't)
+describe("a prompt at its limit says so (ticket 557)", () => {
+  const at = (steps: number) => ({ _tag: "Steps", limit: 16, prompts: [{ handle: "p-9", steps }] }) as const
+  const label = (steps: number) => {
+    const a = tabScreenOf(props(CASES[0].d), { cursor: 0, view: "chart", open: null, note: null }, { spend: at(steps) } as never)
+    return a._tag === "Agent" ? (a.budget as Budget).bars?.[0]?.text : undefined
+  }
+  it("at the limit, the label reads at limit; below it, it doesn't", () => {
+    assert.strictEqual(label(16), "16 of 16 steps · at limit")
+    assert.strictEqual(label(15), "15 of 16 steps")
+  })
+  it.effect("the SPEND row, through x, says it too", () =>
+    Effect.gen(function*() {
+      const d = harness("s-9", ["p-9"], { limit: 16, prompts: [{ handle: "p-9", steps: 16 }] })
+      const s = (yield* Story.make(ActorTabsLogic, props(d))).keepPending("modes").keepPending("graph").keepPending("spend")
+      s.loaded("spend", at(16) as never)
+      for (const r of actorTabKeys.agent.filter((r) => r.key === "x")) s.send(r.message)
+      s.emitted(ActorTabsEvents.RequestedInterrupt({ prompts: ["p-9"], tools: [], spend: "16 of 16 steps · at limit" }))
     }))
 })

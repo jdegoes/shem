@@ -10,7 +10,7 @@
 // its title, a Timer.Sleep reads "can't cancel" (ticket 521), and its Cancel is
 // disabled with its reason (#216), its footer `x` too; `v` on Modes shows the path as a list, read through the
 // accessibility tree as a screen reader would; Enter on Graph opens the neighbour; on Agent, the budget draws a bar
-// per running prompt (ticket 551), and `x` opens the Interrupt dialog naming the prompts, their spend in its SPEND row
+// per running prompt (ticket 551; one at its limit says so, and the tracks line up: ticket 557), and `x` opens the Interrupt dialog naming the prompts, their spend in its SPEND row
 // and the running tool call, the dialog passing the same checks.
 //
 // Use cases 24, 25, 27, 37, 55 and 56 are run end to end by #269; parity with the terminal's (#351) by #334.
@@ -20,7 +20,7 @@ import { linkOf } from "../../../src/core/routes.ts"
 import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
-import { layoutOf } from "./layout-checks.ts"
+import { layoutOf, trackEdgesOf } from "./layout-checks.ts"
 import { type Servers, startServers, startWalk, step, type Walk } from "./walk.ts"
 
 const T = copy.tabs207
@@ -184,8 +184,17 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       // (ticket 551: the budget, a bar per running prompt by its handle, read as a screen reader reads a meter)
       const meters = walk.page.locator(`${TAB}.t-agent`).getByRole("meter")
       await step("the budget bars drawn", () => meters.nth(1).waitFor({ timeout: 20_000 }), walk.page)
-      assert.deepStrictEqual(await meters.evaluateAll((ms) => ms.map((m) => [m.getAttribute("aria-label"), m.getAttribute("aria-valuetext")])),
-        [["p-running", "3 of 16 steps"], ["p-second", "16 of 16 steps"]])
+      // (ticket 557: the at-limit row says so in its label, and every track starts and ends at the same x; gathered,
+      //  so one run names every miss)
+      const budget: Array<string> = []
+      const read = await meters.evaluateAll((ms) => ms.map((m) => [m.getAttribute("aria-label"), m.getAttribute("aria-valuetext")]))
+      if (JSON.stringify(read) !== JSON.stringify([["p-running", "3 of 16 steps"], ["p-second", "16 of 16 steps · at limit"]])) budget.push(`the meters read ${JSON.stringify(read)}`)
+      const second = (await walk.page.locator(`${TAB} [data-spend="p-second"] .spendtext`).textContent()) ?? ""
+      if (!second.includes("at limit")) budget.push(`p-second's label reads "${second}", without "at limit"`)
+      const running = (await walk.page.locator(`${TAB} [data-spend="p-running"] .spendtext`).textContent()) ?? ""
+      if (running.includes("at limit")) budget.push(`p-running's label reads "${running}"`)
+      for (const e of await trackEdgesOf(walk, `${TAB}.t-agent`)) budget.push(`the budget tracks do not line up: ${e}`)
+      assert.deepStrictEqual(budget, [], `at ${size.width}: ${budget.join("; ")}`)
       await settle(walk)
       const failed = await failuresOf(walk, `at ${size.width}, agent`)
       assert.deepStrictEqual(failed, [], failed.join("\n"))
@@ -193,7 +202,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       const dialog = walk.page.getByRole("dialog", { name: T.dialog.title("support", SUPPORT) })
       await dialog.waitFor({ timeout: 10_000 })
       // (the dialog's SPEND row: each running prompt's steps of the limit, by its handle)
-      const spendRow = "p-running: 3 of 16 steps · p-second: 16 of 16 steps"
+      const spendRow = "p-running: 3 of 16 steps; p-second: 16 of 16 steps · at limit"
       const text = (await dialog.textContent()) ?? ""
       for (const said of ["p-running", "p-second", spendRow, "fn/escalate"]) assert.include(text, said)
       // (the SPEND row fits the dialog: nothing of it drawn outside, nor scrolled within itself)

@@ -424,14 +424,16 @@ ${[1, 2, 3, 4].map((d) => `.detailtab .modechart .d-${d} { margin-left: calc(${d
 .detailtab .toolcalls { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .detailtab .targ { margin: var(--space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/1.4 var(--mono); }
 .detailtab ul.plain { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
-/* (ticket 551: a loop harness's budget, a bar per running prompt; the row wraps whole where it is narrow) */
-.detailtab ul.spend { display: flex; flex-direction: column; gap: var(--space-3); }
-.detailtab .spendrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); min-width: 0; }
+/* (ticket 551: a loop harness's budget, a bar per running prompt. Ticket 557: one grid across the rows, the handle and
+   the value each their column, so every track starts and ends at the same x) */
+.detailtab ul.spend { display: grid; grid-template-columns: minmax(0, max-content) minmax(80px, 1fr) max-content; align-items: center; gap: var(--space-3) var(--space-5); }
+.detailtab .spendrow { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-width: 0; }
 .detailtab .spendhandle { min-width: 0; overflow-wrap: anywhere; }
-.detailtab .spendtrack { position: relative; flex: 1 1 120px; min-width: 120px; max-width: 100%; height: 10px; background: ${v("line2")}; border-radius: 3px; overflow: hidden; }
+.detailtab .spendtrack { position: relative; min-width: 0; height: 10px; background: ${v("line2")}; border-radius: 3px; overflow: hidden; }
 .detailtab .spendbar { position: absolute; left: 0; top: 0; height: 100%; border-radius: 3px; background: ${v("clay")}; }
 ${Array.from({ length: 51 }, (_, i) => i * 2).map((p) => `.detailtab .sp-${p} { width: ${p === 0 ? "2px" : `${p}%`}; }`).join("\n")}
 .detailtab .spendtext { ${type("chip")} color: ${v("text2")}; white-space: nowrap; }
+.detailtab .spendrow.full .spendtext { color: ${v("text")}; }
 .invocations .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); }
 /* (ticket 458: a head wraps whole, so a title too long for its line takes the line, and its caption goes under it) */
 .invocations .frame-head { display: flex; align-items: center; gap: var(--space-2) var(--space-5); flex-wrap: wrap; }

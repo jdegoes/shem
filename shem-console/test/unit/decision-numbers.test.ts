@@ -49,7 +49,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1280, to: 1289, branch: "console-idle-stream-559, then 565, 574 and 575", tickets: [559, 565, 574, 575] },
   // (decision 1291 is ticket 328's, a Golem decision logged in this console block; it stands, and the block names it;
   //  521 took 1293)
-  { from: 1290, to: 1299, branch: "console-spend-551, ticket 328's decision 1291, then console-toggle-521", tickets: [551, 328, 521] },
+  { from: 1290, to: 1299, branch: "console-spend-551, ticket 328's decision 1291, then console-toggle-521 and console-budget-557", tickets: [551, 328, 521, 557] },
   // (decision 1204: 1400 to 1449 are main-18's, the Shem builds', whose own blocks ran out; its decisions name any ticket)
   { from: 1400, to: 1449, branch: "main-18 (the Shem builds)", tickets: null },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }

@@ -122,7 +122,7 @@ export const WebActorTabs = Html.component(ActorTabsLogic, { message: WebTabsMes
           h.div.key("budget").class("frame-card").children(h.div.class("frame-head").children(h.h3.class("navlabel").children(s.budget.caption)),
             s.budget.text === null ? null : h.p.attrs({ "data-budget": "", ...(s.budget.why === null ? {} : { title: s.budget.why }) }).class("muted").children(s.budget.text),
             s.budget.bars.length === 0 ? null : h.ul.attr("aria-label", s.budget.caption).class("plain", "spend").children(s.budget.bars.map((b) =>
-              h.li.key(b.handle).attrs({ "data-spend": b.handle }).class("spendrow").children(
+              h.li.key(b.handle).attrs({ "data-spend": b.handle, ...(b.atLimit ? { "data-at-limit": "" } : {}) }).class("spendrow", b.atLimit && "full").children(
                 h.span.class("mono", "spendhandle").children(b.handle),
                 h.div.attrs({ role: "meter", "aria-label": b.handle, "aria-valuemin": "0", "aria-valuemax": String(b.limit), "aria-valuenow": String(b.steps), "aria-valuetext": b.text })
                   .class("spendtrack").children(h.i.class("spendbar", `sp-${b.percent - (b.percent % 2)}`)),

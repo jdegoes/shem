@@ -159,8 +159,9 @@ const graphReading = (r: Result): GraphReading | undefined => {
 export const readingsOf = (q: { readonly modes?: Result; readonly graph?: Result; readonly spend?: Result }): Readings =>
   ({ modes: answered<Unserved>(q.modes), graph: graphReading(q.graph), spend: answered<SpendReading>(q.spend) })
 
-/** A prompt's steps of the limit, as `shem inspect` prints them (`3 of 16 steps`). */
-const stepsOf = (steps: number, limit: number) => T.agent.steps(steps, limit)
+/** A prompt's steps of the limit, as `shem inspect` prints them (`3 of 16 steps`); at the limit it says so in text
+ *  (`16 of 16 steps · at limit`, ticket 557), as colour alone is no signal. */
+export const stepsOf = (steps: number, limit: number): string => steps >= limit ? `${T.agent.steps(steps, limit)} · ${T.agent.atLimit}` : T.agent.steps(steps, limit)
 /** The spend as one line, for the Interrupt dialog's SPEND row: until the reader answers, that it is reading; no
  *  step budget for an actor that is no loop harness; the one running prompt's steps, or each one's by its handle. */
 export const spendText = (spend: SpendReading | undefined): string => {
@@ -168,13 +169,14 @@ export const spendText = (spend: SpendReading | undefined): string => {
   if (spend._tag === "NoBudget") return T.agent.noBudget
   if (spend.prompts.length === 0) return T.agent.idle(spend.limit)
   if (spend.prompts.length === 1) return stepsOf(spend.prompts[0]!.steps, spend.limit)
-  return spend.prompts.map((p) => `${p.handle}: ${stepsOf(p.steps, spend.limit)}`).join(" · ")
+  // (joined by "; ", as each prompt's own text may hold " · at limit", ticket 557)
+  return spend.prompts.map((p) => `${p.handle}: ${stepsOf(p.steps, spend.limit)}`).join("; ")
 }
 /** The Agent tab's budget bars: one per running prompt, named by its handle, its steps of the limit. */
-export interface BudgetBar { readonly handle: string; readonly steps: number; readonly limit: number; readonly text: string; readonly percent: number }
+export interface BudgetBar { readonly handle: string; readonly steps: number; readonly limit: number; readonly text: string; readonly percent: number; readonly atLimit: boolean }
 export const budgetBarsOf = (spend: SpendReading | undefined): ReadonlyArray<BudgetBar> =>
   spend === undefined || spend._tag === "NoBudget" ? [] : spend.prompts.map((p) => ({
-    handle: p.handle, steps: p.steps, limit: spend.limit, text: stepsOf(p.steps, spend.limit),
+    handle: p.handle, steps: p.steps, limit: spend.limit, text: stepsOf(p.steps, spend.limit), atLimit: p.steps >= spend.limit,
     percent: spend.limit <= 0 ? 100 : Math.min(100, Math.max(0, Math.round((p.steps / spend.limit) * 100)))
   }))
 

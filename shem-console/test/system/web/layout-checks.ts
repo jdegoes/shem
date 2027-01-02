@@ -170,3 +170,16 @@ export const captionFitOf = (walk: Walk, sel: string) => walk.page.evaluate((sel
     return out
   })
 }, sel)
+
+/** Ticket 557: the budget bars of `sel` line up. In each `ul.spend` of two rows or more, every track (`.spendtrack`)
+ *  starts and ends at the same x. A section with fewer than two tracks to compare says so. */
+export const trackEdgesOf = (walk: Walk, sel: string) => walk.page.evaluate((sel) => {
+  const lists = [...document.querySelectorAll(`${sel} ul.spend`)]
+  const tracks = lists.map((l) => [...l.querySelectorAll(".spendtrack")].map((t) => t.getBoundingClientRect()))
+  if (!tracks.some((t) => t.length >= 2)) return [`fewer than two budget tracks to compare in ${sel}`]
+  return tracks.flatMap((t) => t.slice(1).flatMap((r, i) => {
+    const a = t[0]!
+    return Math.abs(r.left - a.left) > 0.5 || Math.abs(r.right - a.right) > 0.5
+      ? [`track ${i + 2} spans ${r.left.toFixed(1)}..${r.right.toFixed(1)} (${r.width.toFixed(0)} px), track 1 ${a.left.toFixed(1)}..${a.right.toFixed(1)} (${a.width.toFixed(0)} px)`] : []
+  }))
+}, sel)

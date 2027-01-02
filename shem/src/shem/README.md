@@ -3919,11 +3919,13 @@ shem skill --path                              # the skill for coding agents' fo
     and the calls they hold. Its budget is a loop harness's `spend`
     from `inspect` (ticket 551): a bar for each running prompt, named
     by its handle, with its model steps out of the limit (`3 of 16
-    steps`). An idle loop harness says `no prompt running, 16 steps
-    each`. An actor with no `spend` key is not a loop harness, so it
-    says `no step budget`. `x` opens the Interrupt dialog: a call of
-    the harness's `interrupt`, which names each prompt, the running
-    tool calls, and a Spend row with the same steps.
+    steps`). A prompt at its limit says so, `16 of 16 steps · at
+    limit`, and the bars' tracks line up (ticket 557). An idle loop
+    harness says `no prompt running, 16 steps each`. An actor with no
+    `spend` key is not a loop harness, so it says `no step budget`.
+    `x` opens the Interrupt dialog: a call of the harness's
+    `interrupt`, which names each prompt, the running tool calls, and
+    a Spend row with the same steps.
 
   Each tab says what it cannot show yet, and reads it through its own
   reader (`LoadModes`, `LoadGraph`, `LoadSpend`), so each route swaps

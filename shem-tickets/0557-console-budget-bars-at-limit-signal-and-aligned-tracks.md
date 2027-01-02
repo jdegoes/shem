@@ -1,15 +1,15 @@
 ---
 id: 557
 title: "Console web: the budget bars say when a prompt is at its limit, and their tracks line up"
-state: open
+state: closed
 kind: bug
 area: [console-web]
-assignee: unassigned
+assignee: console-budget-557
 created: 2027-01-01
-updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+updated: 2027-01-02
+decisions: [1290, 1292]
+resolution: fixed
+closed_by: console-budget-557
 ---
 
 ## Problem
@@ -52,3 +52,28 @@ the Interrupt dialog:
 
 - 2027-01-01: filed by the console lead from the coordinator's browser
   check of ticket 551. It is kept apart from 551, which stays closed.
+- 2027-01-01: taken on branch `console-budget-557`, on top of 521's
+  branch, since both edit layout-checks.ts. `stepsOf` adds
+  "· at limit" once a prompt's steps reach the limit, and the Spend
+  row joins prompts with a semicolon. The bars share one grid (`subgrid`:
+  the handle at `max-content`, the track at `1fr`, the value at
+  `max-content`), and `trackEdgesOf` in layout-checks.ts checks the
+  tracks' edges (decision 1292).
+- 2027-01-02: rebased onto main 7d0ec636d, after 521. Fail-first ran
+  on that main with 557's tests, exit 1 each. In unit, 3 of 11 in
+  harness-spend read "16 of 16 steps" where "16 of 16 steps · at
+  limit" is expected: in the label, in the SPEND row, and in the
+  two-prompt row. In web, actor-tabs.walk failed at both 1280 and
+  760: the meters read "16 of 16 steps", p-second's label lacked "at
+  limit", and the tracks didn't line up (at 1280, 837.5..1148.6
+  against 839.0..1155.2; at 760, 280.5..628.6 against 282.0..635.2).
+  The walk gathers these checks, so one run names every miss. With
+  the fix: `--changed origin/main`, exit 0 (unit 646, integration
+  167/11/30, web 134/1/4, tui, parity 30/1). Then
+  `--properties --changed origin/main`, exit 0: Firefox and WebKit
+  134/1/4 each, integration (full) 177/1/30, golem actor detail 3,
+  and Cluster passed.
+- 2027-01-02: rebased onto 8c6c54c16, which has a 1280 to 1289 row in
+  BLOCKS. Both rows are kept. `--changed origin/main --tiers unit`,
+  exit 0: unit 646. The rest of main's change is docs, so the runs
+  above stand (decision 1203). Closed.
