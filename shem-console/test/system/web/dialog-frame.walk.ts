@@ -75,6 +75,19 @@ describe("the dialog frame, keyboard only", () => {
     } finally { await w.close() }
   }, 180_000)
 
+  it("the walk probes a dialog's controls once, not after every key: 14 Tabs in the create dialog (#549)", async () => {
+    // (a fresh load of the address never opens the dialog, so its controls are unreached there; the walk remembers that
+    //  while nothing a load depends on changes, where it loaded a probe page for each after every key, ~700 ms a key)
+    const w = await startWalk({ servers })
+    try {
+      await openCreate(w, "counter")
+      const before = w.probes()
+      for (let i = 0; i < 14; i++) await w.press("Tab")
+      assert.isAtMost(w.probes() - before, 3, "probe pages loaded over 14 Tabs: at most one for each of the dialog's controls")
+      await w.press("Escape")
+    } finally { await w.close() }
+  }, 180_000)
+
   it("local: the button confirms; the focus stays in the dialog; y copies the command; Esc closes; Enter sends once", async () => {
     const w = await startWalk({ servers })
     try {

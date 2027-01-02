@@ -316,6 +316,8 @@ export interface Walk {
   readonly page: Page
   /** Presses `key`, waits for the page to settle, and fails (throws) on anything the per-step assertions find. */
   readonly press: (key: string) => Promise<void>
+  /** How many probe pages the dead-control check has loaded so far (ticket 549). */
+  readonly probes: () => number
   /** The page's state as the assertions read it. */
   readonly state: () => Promise<PageState>
   /** Runs axe on the page as it is now; fails on a serious or critical violation. */
@@ -371,12 +373,24 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const proven = new Set<string>()
   const axed = new Set<string>()
 
+  let loads = 0, sent = 0
+  context.on("request", (r) => { if (r.method() !== "GET" && r.method() !== "HEAD") sent++ })
+  // (ticket 549: a control a fresh load of the address does not draw, a dialog's, is remembered with what that load
+  //  depends on: the address, the writes sent from any page of the walk, localStorage and the cookie, which a probe
+  //  page shares; not sessionStorage, which it does not. Until one changes, it is not probed again after every key.
+  //  A server that changes with no write from the walk, by a timer or another caller, is seen at the next change)
+  const unreached = new Map<string, string>()
+  const loadKey = async () => `${page.url()}\n${sent}\n${await page.evaluate(() =>
+    JSON.stringify([Object.entries(localStorage).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), document.cookie]))}`
   const dead = async (): Promise<ReadonlyArray<string>> => {
     const found = (await controlsOf(page)).filter((c) => !proven.has(c.sig))
     if (found.length === 0) return []
+    const key = await loadKey()
     const out: Array<string> = []
     for (const c of found) {
       if (c.hash) { out.push(c.sig); continue }
+      if (unreached.get(c.sig) === key) continue
+      loads++
       const probe = await context.newPage()
       try {
         const live = await step(`the dead-control probe of ${c.sig}`, async () => {
@@ -385,7 +399,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
           const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
           return there === undefined ? undefined : isLive(probe, there.i)
         }, probe, WAIT_MS)
-        if (live === undefined) continue // (this control is not reached by the address alone: left for a later step)
+        if (live === undefined) { unreached.set(c.sig, key); continue } // (not reached by the address alone: left for a later step)
         if (live) proven.add(c.sig)
         else out.push(c.sig)
       } finally { await probe.close() }
@@ -448,7 +462,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     }); onTestFinished(({ task }) => { if (task.result?.state !== "fail" && artifacts.trace !== undefined) rmSync(artifacts.trace, { force: true }) }) } catch {}
   }
   return {
-    servers, browser, context, page, press, state, axe,
+    servers, browser, context, page, press, state, axe, probes: () => loads,
     close: async () => {
       if (artifacts !== undefined) {
         // (kept in case the test turns out failed: the screenshot in memory, the trace beside the case's folder)

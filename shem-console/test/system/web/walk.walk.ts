@@ -50,6 +50,15 @@ describe("the walk helper", () => {
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retry everything"/)
   }, 120_000)
 
+  it("a dead control the address draws only later is still caught: unreached once is not unreached for good (#549)", async () => {
+    // (`j` draws a dead button in the page alone, where a fresh load does not draw it; `k` sets a stored flag, after
+    //  which every load draws it: the walk must probe it again, since what a load draws has changed)
+    const add = `() => { if (document.querySelector("#planted-dead") === null) { const b = document.createElement("button"); b.id = "planted-dead"; b.textContent = "Retry everything"; document.body.prepend(b) } }`
+    const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") (${add})(); if (e.key === "k") localStorage.setItem("planted-dead", "1") })
+${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})() }`)}`
+    assert.match(await failureOf(plant, ["j", "k"]) ?? "", /dead controls: button "Retry everything"/)
+  }, 120_000)
+
   it("a page error fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") setTimeout(() => { throw new Error("a planted page error") }) })`
     assert.match(await failureOf(plant, ["j"]) ?? "", /a page error: a planted page error/)

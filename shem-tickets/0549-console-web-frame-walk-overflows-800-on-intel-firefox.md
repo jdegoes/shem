@@ -50,9 +50,16 @@ on every runner, and a failure names the widest element.
 ## Done when
 
 - The widest element is named by the walk, with its planted check.
-- The cause is known and fixed fail-first, or ruled out item by item
-  here with an Intel Firefox green run cited.
+- The cause is known: the lost events stream and the header it
+  widened. Its fixes are tickets 559 (the stream) and 560 (the header),
+  each fail-first on its own; this ticket closes once both land and the
+  800 px case passes on Intel Firefox in CI. The walks run through
+  `shem dev`, whose front relay has the same Node timeouts (ticket
+  564), so that case may stay at risk until 564 lands as well; that is
+  564's to close, not a reason to hold this one.
 - The web tiers pass through the runner.
+- The first CI run after the state() cost commit lands has Intel
+  Firefox's dialog-frame well under its 180 s limit: under 90 s.
 
 ## Log
 
@@ -259,3 +266,40 @@ on every runner, and a failure names the widest element.
   the 800 px case passes on Intel Firefox in CI. The same run's
   reach.walk timeout (120 s, on the Connections screen) is the per-key
   cost this ticket's pending commit bounds.
+- 2027-01-01: console run 53197505276 (Shem 7d2fce6) passed
+  dialog-frame on Intel Firefox in 179 s, against the 180 s a test may
+  take: a near miss, not a fix. It is the state() cost after every key
+  that the next commit cuts.
+- 2027-01-01: the upload step runs on `failure() || cancelled()`: a job
+  past its `timeout-minutes` is cancelled, not failed, as Intel was
+  before ticket 510. Unverified: that a step runs at all after a
+  job-level timeout, until a timed-out job shows it.
+- 2027-01-01: the state() cost. `dead()` remembers a control a fresh load
+  of the address does not draw (a dialog's) with a key of what that load
+  depends on: the address, the writes sent from any page of the walk,
+  localStorage and the cookie (a probe page shares them; not
+  sessionStorage, which it does not). Until the key changes, the control
+  is not probed again after every key. Fail-first, on Chromium and on
+  Firefox: "probe pages loaded over 14 Tabs: at most one for each of the
+  dialog's controls: expected 42 to be at most 3". Its guard, a dead
+  control a load draws only after a stored flag is set, passed before;
+  with the cache keyed on the control alone it failed on both
+  ("expected '' to match /dead controls: button \"Retry everything\"/"),
+  and with the key it passes. dialog-frame on Firefox, locally: 75 s
+  without the cache, 48 s with it (local 25.7 s to 12.0 s, the 14 Tabs
+  22.0 s to 11.4 s, production 12.6 s to 10.5 s). Known limit: a server
+  that changes with no write from the walk (a timer, an event, another
+  caller) leaves a remembered control unprobed until the key next
+  changes; a dead control there is caught at the next write, address or
+  storage change, or by a walk that opens it from its address.
+- 2027-01-01: the cost commit's runs on main 7e0055404: `--changed
+  origin/main` exit 0 (integration, web, parity), and `CI=1
+  --properties --tiers "web on Firefox,web on WebKit"` exit 0, Firefox
+  in 257 s (275 s before, with one test fewer) and WebKit in 245 s;
+  `test-results` held no file after.
+- 2027-01-01: rerun on main a1cfbc215 (console and Shem core changes
+  since), after core's build and the console's reinstall: `--changed`
+  exit 0, and Firefox (287 s) and WebKit (263 s) exit 0 with
+  `test-results` empty. Rebased onto 79c55dbd2 (ticket 550's console
+  changes, which the walks reach): `--changed origin/main` exit 0
+  (integration, web, parity).
