@@ -1,0 +1,13 @@
+# node test/run.mjs --changed origin/main --tiers unit (pid 96019), exit 1, on main dc2d55ffa
+[run] changed since origin/main (merge base dc2d55ffa): 1 file
+[run] changed: 1 file of the console changed: test/unit/changed.test.ts
+[run] changed: runs unit: vitest relates 1 unit file (test/unit/changed.test.ts)
+[run] waiting for the test lock: pid 96453 holds it (properties of shem-console), queued first come, first served
+[run] build: started (pid 5983)
+[run] build: passed in 9 s
+[run] unit: started (pid 7872)
+     × ticket 585: a change to src/core/screens.ts alone runs the unit tier whole, and says why; the web tier keeps its related files 3ms
+     × ticket 585: a change to one test/unit/ file runs the unit tier whole, and says why; the web tier keeps its related files 0ms
+AssertionError: the whole unit tier: vitest relates 1 unit file: expected [ 'test/unit/screens.test.ts' ] to equal null
+AssertionError: the whole unit tier: vitest relates 1 unit file: expected [ 'test/unit/frame.test.ts' ] to equal null
+[run] stopped at the unit tier: it failed (1) after 1 s

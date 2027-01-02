@@ -72,15 +72,16 @@ prints how many runs passed. `npm test -- --changed <base>` (and
 `npm run properties -- --changed <base>`) runs only the tiers and test
 files the branch's own change reaches, counted from its merge base with
 `<base>` and with the working tree and untracked files, and prints which
-and why. If the tree moved while the run waited for the lock, it chooses
-again; CI runs everything. The `Console` workflow
-(`.github/workflows/console.yml`) runs both scripts on macOS 15 (arm64
-and Intel) and on Ubuntu 24.04 (x64 and arm64), each script a job of
-its own. `properties` is three jobs there: its Firefox walks, its
-WebKit walks and its other tiers. Each runs `npm run properties --
---tiers <names>`, which runs only the named tiers, and installs only
-the browsers it walks in. A job gets 90 min, but 100 for the Intel
-runner's Firefox walks.
+and why. A change under `src/` or `test/unit/` runs the whole unit tier,
+since some unit tests read the sources as text. If the tree moved while
+the run waited for the lock, it chooses again; CI runs everything. The
+`Console` workflow (`.github/workflows/console.yml`) runs both scripts
+on macOS 15 (arm64 and Intel) and on Ubuntu 24.04 (x64 and arm64),
+each script a job of its own. `properties` is three jobs there: its
+Firefox walks, its WebKit walks and its other tiers. Each runs `npm run
+properties -- --tiers <names>`, which runs only the named tiers, and
+installs only the browsers it walks in. A job gets 90 min, but 100 for
+the Intel runner's Firefox walks.
 One run goes at a time per branch: a run in progress finishes, and of
 the pushes made meanwhile only the newest runs next. On a machine with
 Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`

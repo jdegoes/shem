@@ -1,15 +1,15 @@
 ---
 id: 585
 title: "Console runner: --changed misses the unit tests that read src/ as text"
-state: open
+state: closed
 kind: bug
 area: [console, test]
-assignee: unassigned
+assignee: console-changed-unit-585
 created: 2027-01-02
 updated: 2027-01-02
 decisions: [1208]
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: console-changed-unit-585
 ---
 
 ## Problem
@@ -79,3 +79,48 @@ where it saves minutes.
   sources as text (decision 1208). Expected and Done when are
   rewritten to that. The coordinator also runs the console's unit tier
   on each landed main from now on.
+- 2027-01-02: fail-first on main dc2d55ffa, `--changed origin/main
+  --tiers unit` (pid 96019, exit 1). Two new `changed.test.ts` cases
+  each failed in both suites:
+  - a change to `src/core/screens.ts` alone gave `expected [
+    'test/unit/screens.test.ts' ] to equal null`;
+  - a change to one `test/unit/` file gave the same, with that file.
+  The run's own plan shows the gap: `runs unit: vitest relates 1 unit
+  file (test/unit/changed.test.ts)`. `evidence/ticket-585/fail-first.txt`.
+- 2027-01-02: which tests read the sources as text. These unit tests
+  read `src/` as text:
+  - `copy.test.ts`, `literals.test.ts` and `package-boundary.test.ts`;
+  - `host-free.test.ts` (src/core's imports), `tui/theme.test.ts`
+    (src/tui's colour names) and `deploys.test.ts` (code/shem's CLI
+    source);
+  - `changed.test.ts` (src's folders).
+
+  The whole unit tier covers them all. The integration and system files
+  that read files read runtime ones: ports files, a console home, the
+  test lock, saved settings. None reads `src/`, so their import-based
+  selection stands.
+- 2027-01-02: the fix (decision 1208). `test/changed.mjs` gains
+  `UNIT_WHOLE` (`src/`, `test/unit/`). A changed file under it runs the
+  unit tier, and the properties suite's "unit (full budgets)", whole,
+  with the line `[run] changed: runs unit: <file> is under src/ or
+  test/unit/, which unit tests read as text: the whole unit tier
+  (decision 1208)`. The other tiers keep vitest's related files.
+  - The existing law "a narrowed tier's command names its files" used a
+    `test/unit/` change. It now uses an integration file, since a unit
+    change no longer narrows.
+  - README.md's and code/README.md's `--changed` passages say so.
+  - `changed.test.ts`, run directly: 16 of 16 passed.
+- 2027-01-02: `--changed origin/main` on main aaea0ceab (pid 49003,
+  exit 0). Since `test/changed.mjs` changed, it ran every tier: unit
+  (77 files, 858 tests), integration, web, tui, parity and acceptance
+  passed. The new `[run] changed:` line for a `src/` or `test/unit/`
+  change is asserted by the two `changed.test.ts` cases (its why
+  names the whole unit tier), which passed in that unit tier.
+  `evidence/ticket-585/changed.runner.txt`.
+- 2027-01-02: rebased onto main 8e46dd7ae. Its new changes are
+  `code/shem` test scripts and tickets, which don't reach the console
+  (decisions 1051 and 1206), so the gate stands. `--properties
+  --changed origin/main` (pid 6253, exit 0) ran every properties tier,
+  and all passed: unit (full budgets), web timing, web on Firefox and
+  WebKit, tui timing, integration (full), golem actor detail and web
+  on Cluster. `evidence/ticket-585/properties.runner.txt`. Closed.

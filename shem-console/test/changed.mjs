@@ -9,6 +9,8 @@
 //   (code/shem, its providers' packages), outside their docs, runs everything;
 // - a change to docs, tickets, DECISIONS or evidence only (the console's, or a provider package's: ticket 453), or to
 //   nothing of the console's, runs no tier;
+// - a change under src/ or test/unit/ runs the whole unit tier (ticket 585, decision 1208): unit tests read the
+//   sources as text, which the import graph cannot see;
 // - the vitest projects (unit, integration, web, acceptance) run the test files vitest's `related` gives, which take
 //   the changed test files too; a change under src/core, src/shared or src/web also reaches every test that spawns the real
 //   console (test/fixture/console.ts), which the import graph cannot see (decision 1160);
@@ -47,6 +49,9 @@ export const classify = (path) =>
 export const inPackage = (path) => path.slice(PACKAGE_PREFIX.length)
 
 const under = (rel, dirs) => dirs.some((d) => rel.startsWith(d))
+/** What the unit tier reads that no import graph shows (ticket 585, decision 1208): some unit tests read the sources
+ *  as text (copy.test, literals.test, package-boundary.test), so a change under either runs the whole tier. */
+export const UNIT_WHOLE = ["src/", "test/unit/"]
 /** What the TUI's frames on Bun read: the hosts' core and the TUI, the TUI's tests, the fixture and the harness. */
 export const TUI_REACH = ["src/tui/", "src/core/", "src/shared/", "test/system/tui/", "test/unit/tui/", "test/fixture/", "test/harness/"]
 /** What parity compares: both hosts, so every source, beside the TUI's reach and its own files. */
@@ -81,14 +86,16 @@ export const choose = ({ changed, related, tiers }) => {
     return { mode: "none", why: [changed.length === 0 ? "nothing changed" : "only docs, tickets, DECISIONS, evidence or files outside the console changed: no tier runs"], run: [], skipped: tiers.map((t) => ({ name: t.name, why: "nothing it reaches changed" })) }
   const files = (project) => [...(related[project] ?? [])].sort()
   const tui = rels.filter((r) => under(r, TUI_REACH)), parity = rels.filter((r) => under(r, PARITY_REACH))
+  const unitWhole = rels.filter((r) => under(r, UNIT_WHOLE))
   /** Whether a plain tier runs, on which files (`null`: whole), and why. */
   const plain = {
-    unit: () => files("unit"), integration: () => files("integration"), web: () => files("web"), acceptance: () => files("acceptance"),
+    unit: () => unitWhole.length > 0 ? null : files("unit"), integration: () => files("integration"), web: () => files("web"), acceptance: () => files("acceptance"),
     tui: () => tui.length > 0 ? null : [],
     parity: () => parity.length > 0 || files("parity").length > 0 ? null : [],
     golem: () => files("golem").includes("test/golem/actor-detail.test.ts") ? null : []
   }
   const reasons = {
+    unit: () => `${unitWhole.slice(0, 2).join(", ")} is under src/ or test/unit/, which unit tests read as text: the whole unit tier (decision 1208)`,
     tui: () => `${tui.slice(0, 2).join(", ")} is the TUI's reach`,
     parity: () => parity.length > 0 ? `${parity.slice(0, 2).join(", ")} is what parity compares` : `vitest relates ${files("parity").join(", ")}`,
     golem: () => "vitest relates test/golem/actor-detail.test.ts"

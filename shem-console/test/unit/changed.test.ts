@@ -100,9 +100,10 @@ const problems = (pick: Choose): ReadonlyArray<string> => {
     law("the golem actor detail does not run where vitest does not relate it", !ran(none).includes("golem actor detail"))
   }
   {
-    const c = pick({ changed: [`${P}test/unit/x.test.ts`], related: { unit: ["test/unit/x.test.ts"] }, tiers: TEST })
-    const unit = c.run.find((r) => r.name === "unit")
-    law("a narrowed tier's command names its files", unit !== undefined && unit.command.endsWith("test/unit/x.test.ts") && unit.command.startsWith("vitest run --project unit"))
+    // (a tier vitest narrows: integration; the unit tier runs whole on a test/unit/ change since ticket 585)
+    const c = pick({ changed: [`${P}test/integration/x.test.ts`], related: { integration: ["test/integration/x.test.ts"] }, tiers: TEST })
+    const integration = c.run.find((r) => r.name === "integration")
+    law("a narrowed tier's command names its files", integration !== undefined && integration.command.endsWith("test/integration/x.test.ts") && integration.command.startsWith("vitest run --project integration"))
   }
   return out
 }
@@ -150,6 +151,24 @@ describe("--changed: the tiers a change reaches (ticket 437)", () => {
     }
     const found = problems(webOnly)
     assert.include(found, "a src/core change runs unit, integration, web, tui and parity")
+  })
+
+  // (ticket 585, decision 1208: unit tests read src/ as text (copy.test, literals.test, package-boundary.test), which
+  //  no import graph shows, so a change under src/ or test/unit/ runs the whole unit tier, in both suites, and says
+  //  why; the other tiers keep vitest's related files)
+  for (const [what, changed, related] of [
+    ["src/core/screens.ts alone", `${P}src/core/screens.ts`, { unit: ["test/unit/screens.test.ts"], web: ["test/system/web/w.walk.ts"] }],
+    ["one test/unit/ file", `${P}test/unit/frame.test.ts`, { unit: ["test/unit/frame.test.ts"] }]
+  ] as const) it(`ticket 585: a change to ${what} runs the unit tier whole, and says why; the web tier keeps its related files`, () => {
+    for (const tiers of [TEST, PROPERTIES] as ReadonlyArray<ReadonlyArray<Tier>>) {
+      const c = choose({ changed: [changed], related, tiers }) as Choice
+      const unit = c.run.find((r) => r.name === "unit" || r.name === "unit (full budgets)")
+      assert.isDefined(unit, `the unit tier runs: ${describeChoice(c).join("; ")}`)
+      assert.isNull(unit!.files, `the whole unit tier: ${unit!.why}`)
+      assert.match(unit!.why, /whole unit tier/, "it says why")
+      const web = c.run.find((r) => r.name === "web")
+      if ("web" in related && tiers === TEST) assert.deepStrictEqual(web?.files, related.web, "the web tier keeps vitest's related files")
+    }
   })
 
   it("planted twin: a runner change that skips a tier fails the laws", () => {

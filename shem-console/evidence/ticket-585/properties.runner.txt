@@ -1,0 +1,48 @@
+[run] changed since origin/main (merge base 8e46dd7ae): 7 files
+[run] changed: a change to code/shem-console/test/changed.mjs runs every tier
+[run] changed: runs unit (full budgets): every tier
+[run] changed: runs web timing: every tier
+[run] changed: runs web on Firefox: every tier
+[run] changed: runs web on WebKit: every tier
+[run] changed: runs tui timing: every tier
+[run] changed: runs integration (full): every tier
+[run] changed: runs golem actor detail: every tier
+[run] changed: runs web on Cluster: every tier
+[run] waiting for the test lock: pid 83167 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 85776)
+[run] build: passed in 10 s
+[run] unit (full budgets): started (pid 87772)
+ Test Files  77 passed | 1 skipped (78)
+      Tests  858 passed | 1 skipped (859)
+[run] unit (full budgets): passed in 5 s
+[run] web timing: started (pid 89255)
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+[run] web timing: passed in 25 s
+[run] web on Firefox: started (pid 94037)
+ Test Files  31 passed | 1 skipped (32)
+      Tests  140 passed | 2 skipped | 4 todo (146)
+[run] web on Firefox: passed in 412 s
+[run] web on WebKit: started (pid 44705)
+ Test Files  31 passed | 1 skipped (32)
+      Tests  140 passed | 2 skipped | 4 todo (146)
+[run] web on WebKit: passed in 277 s
+[run] tui timing: started (pid 70709)
+ 2 pass
+ 0 fail
+Ran 2 tests across 1 file. [22.88s]
+[tui] first-slice-timing.frames.ts: passed
+[run] tui timing: passed in 23 s
+[run] integration (full): started (pid 75509)
+ Test Files  45 passed | 2 skipped (47)
+      Tests  216 passed | 2 skipped | 30 todo (248)
+[run] integration (full): passed in 68 s
+[run] golem actor detail: started (pid 98428)
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+[run] golem actor detail: passed in 86 s
+[run] web on Cluster: started (pid 16808)
+ Test Files  1 passed (1)
+      Tests  3 passed (3)
+[run] web on Cluster: passed in 36 s
+[run] every tier passed: unit (full budgets), web timing, web on Firefox, web on WebKit, tui timing, integration (full), golem actor detail, web on Cluster
