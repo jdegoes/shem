@@ -1,0 +1,56 @@
+---
+id: 634
+title: "Golem: live checks with a wall bound on Golem's own pace, below what the code allows (ticket 628's census)"
+state: open
+kind: bug
+area: [provider-golem, tests]
+assignee: null
+created: 2027-01-02
+updated: 2027-01-02
+decisions: [1426]
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+Ticket 628's census of timer sites (decision 1426) found wall bounds
+that assume nothing about a timer. They bound Golem's own pace, such as
+a start, a finish or a CLI spawn, and some sit below what the code
+itself allows (for example FIRST_START, 60 s). Under load they can fail
+right code. They are ticket 494's class, bounds net of creation, not
+628's. From the census
+(`code/shem-golem/evidence/ticket-628/census.txt`):
+
+- `deletion-replay.mjs:278`: DR-1 races its answer against a fixed
+  60 s from the release (the shape 566 fixed in DR-10).
+- `rerun-once.mjs:157`: FINISH_WITHIN 5 s for the worker's invocation
+  to finish.
+- `leases.mjs:359`: FINISHED 15 s for `AgentInvocationFinished`.
+- `old-agents.mjs:487`: 30 s for the busy agent to show Running.
+- `router-checks.mjs:479`: a raw 10 s for the later call. Also `:511`:
+  settle-or-throw at 10 s on a shared metric.
+- `cancel.mjs:42`: about 10 s of looks for the hang to be served.
+- `deploys.mjs:959` and `:1006`: 30 s for a call's start and a new
+  agent, below FIRST_START.
+- `http-receipts.mjs:166`: about 10 s for a function call to start.
+- `pool-inbox-deleted.mjs:158`: 15 s for the ShemLog write.
+- `deploy-check.mjs:368`: `ms <= 1500` over a `golem agent invoke`
+  CLI spawn.
+- `timers-pending.mjs:138-143`: `replay <= 750 ms` timed over two CLI
+  spawns.
+- `fn-cancel.mjs:239`: a 5 s wall cut over the worker's read, the run's
+  end and the relay.
+
+## Plan
+
+By decision 1426's rule: fix each one when it first fails under load,
+naming that failure, as a part of this ticket. Judge it by its own
+agents' progress (`untilOwn`, `ownSignal`), or make it a hang guard
+where the claim is not about speed. One seen failing before then gets
+its part at once.
+
+## Log
+
+- 2027-01-02: filed by agent-aaa7914e7a311b36e from ticket 628's
+  census.
