@@ -64,7 +64,16 @@ slowly, not when an Intel runner is slow for part of the job.
     frame work rather than wall time (the web tail already reports
     work apart from duration), with a planted slow render that
     still fails it;
-  - Intel keeps the case as evidence only, printed and not gating.
+  - Intel keeps the case as evidence only, printed and not gating;
+  - the verdict takes the lower median of two independent batches of
+    five;
+  - each timing verdict prints ticket 591's benchmark factor beside
+    it. A red on a runner whose factor is above 2 is labelled as
+    likely load and retried once, and the first verdict still counts
+    toward the trend.
+
+  Whichever is chosen, the budget itself stays 50 ms, since it is
+  what the user feels.
 - A fail-first plants a render slow enough to break the budget, next
   to a passing control of the same command (decision 1423).
 - TUI timing passes through the runner (`--properties --changed
@@ -77,3 +86,7 @@ slowly, not when an Intel runner is slow for part of the job.
 - 2027-01-02: filed by the console lead from CI run 53281771755, the
   first console run on main since 5a42f5f that was not cancelled
   before it started.
+- 2027-01-02: the coordinator added the last two options above. It
+  agreed that timing budgets stay unscaled, and said the verdict
+  needs a rule for noise, or Intel will keep going red at random.
+  Until that rule is decided, this red counts as runner noise.
