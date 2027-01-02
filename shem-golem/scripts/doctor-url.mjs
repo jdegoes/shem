@@ -12,6 +12,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -48,7 +52,7 @@ const check = async (name, f) => {
   catch (e) { failed = true; console.log(`not ok - ${name}: ${String(e?.message ?? e).split("\n").join(" ")}`) }
 }
 const key = encodeURIComponent(`arg:${JSON.stringify({ start: run })}`)
-const next = async () => (await (await fetch(`${base}/counter/${key}/next`, { method: "POST", signal: AbortSignal.timeout(60_000) })).json())
+const next = async () => (await (await fetch(`${base}/counter/${key}/next`, { method: "POST", signal: ownSignal(60_000, routeOwn(`${base}/counter/${key}/next`)) })).json())
 
 await check("doctor-url", async () => {
   const before = await next()

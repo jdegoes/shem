@@ -30,6 +30,10 @@ import { items } from "./oplog-items.mjs"
 import { agentGone } from "../src/oplog-page.ts"
 import { slotOf, workerSlot } from "./pool-slots.mjs"
 import { oneRunOf } from "./call-judges.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = process.argv[2] ?? String(Date.now())
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -93,7 +97,7 @@ const isWorker = (agent) => { try { slotOf(agent); return true } catch { return 
  *  `at(lines)` first holds; the number of elements in by the time it has resolved is kept (`seen`). When the end
  *  arrives, the worker's oplog (its id the first element) is read at once, before it is deleted. */
 const stream = async (path, body, at, cut) => {
-  const r = await fetch(`${base}${path}`, { method: "POST", body, ...(typeof body === "string" ? {} : { duplex: "half", headers: { "content-type": "application/x-ndjson" } }), signal: AbortSignal.timeout(120000) })
+  const r = await fetch(`${base}${path}`, { method: "POST", body, ...(typeof body === "string" ? {} : { duplex: "half", headers: { "content-type": "application/x-ndjson" } }), signal: ownSignal(120000, routeOwn(`${base}${path}`)) })
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
   const lines = []
   let rest = "", cutting, entries, endReadAt

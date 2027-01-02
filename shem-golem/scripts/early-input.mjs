@@ -16,6 +16,10 @@ import { need } from "./env.mjs"
 import { check, checks } from "./inspection-checks.mjs"
 import { HELD_CHARS, HELD_ELEMENTS } from "shem/provider"
 import { items } from "./oplog-items.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const SIZE = 100_000, TURNS = 12, PER = 10, LATE = 15_000, RESPONSE_SLACK = 60_000
 const run = Number(process.argv[2] ?? Date.now())
@@ -40,7 +44,7 @@ await check("early-input-bounded", async () => {
   const key = `arg:${JSON.stringify({ run })}`, agent = `ShemInfeed(${JSON.stringify(key)})`
   const body = [JSON.stringify({ argument: { tag: `x-shem-test-late-cancelby-${run}`, size: SIZE } }), ...Array.from({ length: TURNS }, () => JSON.stringify({ element: PER })), JSON.stringify({ element: 0 })].join("\n") + "\n"
   const t0 = Date.now()
-  const r = await fetch(`${http}/shem/infeed/${encodeURIComponent(key)}/pour`, { method: "POST", body, headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.timeout(LATE + RESPONSE_SLACK) })
+  const r = await fetch(`${http}/shem/infeed/${encodeURIComponent(key)}/pour`, { method: "POST", body, headers: { "content-type": "application/x-ndjson" }, signal: ownSignal(LATE + RESPONSE_SLACK, routeOwn(`${http}/shem/infeed/${encodeURIComponent(key)}/pour`)) })
   const text = await r.text(), ms = Date.now() - t0
   assert.equal(r.status, 200, text.slice(0, 300))
   assert.equal(text, `{"result":"ok ${TURNS * PER}"}\n`, `not every element came, in order: ${text.slice(0, 300)}`)

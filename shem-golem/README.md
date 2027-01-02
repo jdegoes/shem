@@ -2547,6 +2547,47 @@ and `signal-progress` are caught by the mutants `progress-count-all`,
 `progress-since-start`, `progress-never-shows-waits` and
 `routers-unlearned`.
 
+`scripts/route-own.mjs` (ticket 494) names a router request's own
+agents from its URL: its router, and for an actor's method
+(`/shem/<actor>/<key>/<method>`, its `/receipts` routes, and another
+component's mount such as `/shem-other`) the actor's agent,
+`Shem<Actor>("<key>")`, as Golem's log names it. A function's call and
+the router's own paths name the router only, since the pooled worker
+that runs a call is not known from its request. The shared part's
+router requests in `same-key`, `outside-retry`, `whom-held`,
+`timers-snapshot`, `stream-paths`, `restart-actor`, `resend-ended`,
+`rerun-once`, `protocol-refusals`, `oplog-page`, `openapi`, `mcp-url`,
+`early-input`, `doctor-url` and `creator-checks` are bounded with it.
+Their bounds are unchanged, and Golem's REST API reads keep theirs.
+`receipt-retention.mjs` bounds its router requests so too, and each of
+its waits on a record net of Golem's creation of that record's agent
+(`agentOwn`, part b); its wait for a parked reader is net of the
+reader's request's own agents. The router requests still bounded by the
+wall in `deletion-replay.mjs` and `router-checks.mjs` are bounded so too
+(part d). The shared part's `curl` requests in `test.sh` run through
+`scripts/own-curl.mjs <seconds> curl ...` (part e), which cuts the curl
+at its bound net of its URL's own agents' creations and exits 28, as
+curl's own `-m` does. One keeps curl's `-m 3`: the `whom` check's
+`wait`, a call that never ends, which the check cuts itself once it has
+read the handle. `scripts/own-curl-check.mjs --mutants` (setup part)
+checks it against a local server and a log in Golem's format.
+A wait on a call that a pooled worker runs (part c) learns its worker
+from the first record that carries the call and names the worker, the
+call's own log entry at its start (`workerOwn()`, then `learn(name)`).
+From then on it is judged by that worker's progress (`untilOwn`), and
+before then it keeps its bound. `trigger-at.mjs` and `fn-cancel.mjs`
+wait so on their runs, and `deletion-replay.mjs` on a worker's slot
+freed (`agentOwn`). Four kinds of wait keep their bounds:
+
+- `fn-cancel`'s `END_WAIT` is the latency a cancel is held to.
+- `timers.mjs`'s bounds are a timer's lateness.
+- `input-bound.mjs`'s reads are counts other actors keep, none naming
+  the worker.
+- `deletion-replay.mjs`'s other waits are on pool inboxes or on Golem's
+  REST oplog catching up with a parked worker.
+
+`scripts/route-own-check.mjs --mutants` (setup part) checks it.
+
 Before deploying, `npm test` runs two static gates on `src`. The
 Q-gate (`scripts/q-gate.mjs --mutants`) checks, over the whole provider, that no
 agent awaits a call to an ephemeral

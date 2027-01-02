@@ -6,7 +6,8 @@
 // run-agents.mjs's summary kept `pool` and `byType` after step 2c removed the pool (ticket 32's first server run, its
 // sweep after an early exit threw `ReferenceError: pool is not defined`). Mutant `pool-count-kept` puts such a line back (since the
 // senders' count, `pool` is defined again: the line names the pool's removed watchers).
-// 2. test.sh never ends early on one HTTP request: under `set -e`, an assignment from a `curl` (or `st`) that fails, a
+// 2. test.sh never ends early on one HTTP request: under `set -e`, an assignment from a `curl` (or `st`, or
+// `node scripts/own-curl.mjs <s> curl`, ticket 494 part e) that fails, a
 // request that timed out, ended the whole run (`client-api-http`'s 120 s, so every check after it never ran). Each
 // such assignment ends in `|| true`, and its check reports what it got. Mutant `curl-fatal` drops one.
 // 3. A script reading REST oplog pages reads an item's `entry` through `items` (oplog-items.mjs): an `Omitted` item (an
@@ -80,7 +81,7 @@ const undefinedNames = (files, tool = tsc) => {
   return `${r.stdout}${r.stderr}`.split("\n").filter((l) => / error TS(2304|2552):/.test(l))
 }
 /** test.sh's assignments from a request that a failure would end the run at. */
-const fatalRequests = (text) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /^\s*[a-z_]+="?\$\((curl|st) /.test(l) && !/\|\| (true|fail=1)\s*$/.test(l))
+const fatalRequests = (text) => text.split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => /^\s*[a-z_]+="?\$\((curl|st|node scripts\/own-curl\.mjs \d+ curl) /.test(l) && !/\|\| (true|fail=1)\s*$/.test(l))
 const testSh = join(scripts, "..", "test.sh")
 /** The provider's files (not the test apps') that await a Golem promise other than in `awaitOwn` itself. */
 const USER_CODE = /\/(app|app-[a-z-]+)\.ts$/
@@ -410,7 +411,7 @@ if (process.argv.includes("--mutants")) {
     else if (unnormalised(new Map([...sources, [dr, raw]])).some((x) => x.startsWith("deletion-replay.mjs:"))) console.log(`ok - oplog-items mutant invoked-raw caught: ${unnormalised(new Map([...sources, [dr, raw]]))[0]}`)
     else { failed = true; console.log("not ok - oplog-items mutant invoked-raw: not caught") }
   }
-  const sh = readFileSync(testSh, "utf8"), mutatedSh = sh.replace(/(\nfa=\$\(curl [^\n]*\)) \|\| true\n/, "$1\n")
+  const sh = readFileSync(testSh, "utf8"), mutatedSh = sh.replace(/(\nfa=\$\((?:node scripts\/own-curl\.mjs \d+ )?curl [^\n]*\)) \|\| true\n/, "$1\n")
   if (mutatedSh === sh) { failed = true; console.log("not ok - requests-not-fatal mutant curl-fatal: it does not apply (test.sh changed)") }
   else if (fatalRequests(mutatedSh).length > 0) console.log(`ok - requests-not-fatal mutant curl-fatal caught: line ${fatalRequests(mutatedSh)[0][0]}`)
   else { failed = true; console.log("not ok - requests-not-fatal mutant curl-fatal: not caught") }

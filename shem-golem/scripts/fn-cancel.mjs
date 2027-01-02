@@ -40,6 +40,8 @@ import assert from "node:assert/strict"
 import { need } from "./env.mjs"
 import { check, checks, command, request, sleep } from "./inspection-checks.mjs"
 import { heldIn, runEnded, workerSlot } from "./pool-slots.mjs"
+import { followLog, untilOwn } from "./creations.mjs"
+import { workerOwn } from "./route-own.mjs"
 
 const BOUND = 5000
 // (fn-cancel-resident: how long its worker's status is watched for `Suspended`: Golem suspended a worker in one long
@@ -66,7 +68,13 @@ const log = async (tag) => {
   return JSON.parse(JSON.parse(line).resultJson.value.value).map((e) => typeof e === "string" ? JSON.parse(e) : e)
     .map((e) => typeof e.agent === "string" && e.agent.includes("/") ? { ...e, agent: e.agent.slice(e.agent.indexOf("/") + 1) } : e)
 }
-const until = async (what, ms, f) => {
+// (ticket 494 part c: a wait on a call's worker, `own` (scripts/route-own.mjs's `workerOwn`, learned from the call's
+// start in its log), is judged by that worker's progress in the server's log, its bound running from its last record
+// (scripts/creations.mjs's `untilOwn`). `END_WAIT` keeps its bound: it is the latency a cancel is held to, a claim, not a
+// wait for progress)
+followLog()
+const until = async (what, ms, f, own) => {
+  if (own !== undefined) return untilOwn(what, async () => (await f()) || undefined, ms, own)
   const deadline = Date.now() + ms
   for (;;) { const v = await f(); if (v) return v; if (Date.now() > deadline) throw new Error(`${what}, after ${ms} ms`); await sleep(250) }
 }
@@ -126,7 +134,8 @@ const letGo = async (agent, from) => {
 }
 const cancelled = async (tag, millis, step, ready, after = async () => undefined) => {
   const handle = await submit(tag, millis, step)
-  const started = await until("the call did not start", 30_000, async () => (await log(tag)).find((e) => e.started))
+  const own = workerOwn()
+  const started = await until("the call did not start", 30_000, async () => { const e = (await log(tag)).find((e) => e.started); own.learn(e?.agent); return e }, own)
   // (a start reported with no worker is said at once, naming the log: never a lookup of "undefined")
   if (typeof started.agent !== "string" || started.agent === "") throw new Error(`${tag}'s start names no worker: ${JSON.stringify(started)}`)
   const call = await handleOf(started.agent)
@@ -136,7 +145,7 @@ const cancelled = async (tag, millis, step, ready, after = async () => undefined
   assert.ok(end.interrupted, `the call ran to its end: ${JSON.stringify(end)}`)
   const released = await after(started.agent, end.at)
   const finished = await until("its run's invocation did not finish, or its claim slot was not freed", 20_000, async () =>
-    (await runEnded(started.agent, tag)) === true && (await workerSlot(started.agent))?.call?.handle !== call ? "finished, its slot freed" : undefined)
+    (await runEnded(started.agent, tag)) === true && (await workerSlot(started.agent))?.call?.handle !== call ? "finished, its slot freed" : undefined, own)
   return { latency: end.at - at, agent: started.agent, finished, at, interruptedAt: end.at, released }
 }
 
@@ -149,7 +158,8 @@ await check("fn-cancel-no-input", async () => {
   const handle = await submit(`${tag}-a`, NAP, 0)
   assert.ok(handle)
   for (const t of [`${tag}-r`, `${tag}-a`]) {
-    const agent = await until(`${t}'s call did not start`, 30_000, async () => (await log(t)).find((e) => e.started)?.agent)
+    const o = workerOwn()
+    const agent = await until(`${t}'s call did not start`, 30_000, async () => o.learn((await log(t)).find((e) => e.started)?.agent), o)
     const looked = Date.now(), held = await heldIn(await inputOf(agent))
     assert.equal(held, undefined, `${held} holds an input slot for ${agent}, a call of a function that does not receive`)
     assert.equal((await log(t)).some((e) => e.done), false, `${t}'s call ended before its slots were looked at, ${Date.now() - looked} ms: the case was not made`)

@@ -31,6 +31,10 @@ import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { statSync } from "node:fs"
 import { items } from "./oplog-items.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const only = process.argv[3]
@@ -86,7 +90,7 @@ const invokedSince = async (from) => (await Promise.all(senders.map(async (s) =>
 const slotOf = (agent) => parseInt(createHash("sha256").update(agent).digest("hex").slice(0, 8), 16) % POOL_SIZE
 const counterKey = (start) => `arg:${JSON.stringify({ start })}`
 const post = async (url, body, headers = {}) => {
-  const r = await fetch(url, { method: "POST", body, headers, signal: AbortSignal.timeout(90_000) })
+  const r = await fetch(url, { method: "POST", body, headers, signal: ownSignal(90_000, routeOwn(url)) })
   return { status: r.status, text: await r.text() }
 }
 const next = (start, headers) => post(`${base}/counter/${encodeURIComponent(counterKey(start))}/next`, "", headers)

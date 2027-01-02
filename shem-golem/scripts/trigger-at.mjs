@@ -13,6 +13,8 @@ import { items } from "./oplog-items.mjs"
 import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { onceOf, runOfMark, timedRunOf } from "./call-judges.mjs"
 import { answerOf, envelope } from "./envelope.mjs"
+import { followLog, untilOwn } from "./creations.mjs"
+import { agentOwn, workerOwn } from "./route-own.mjs"
 
 const [run, component] = process.argv.slice(2)
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -65,7 +67,12 @@ const exists = async (agent) => {
   await r.text()
   return r.status !== 404
 }
-const until = async (what, ms, f) => {
+// (ticket 494 part c: a wait on a run's worker, `own` (scripts/route-own.mjs's `workerOwn`, learned from the run's
+// first log entry, or `agentOwn` once it is known), is judged by that worker's progress in the server's log, its
+// bound running from its last record (scripts/creations.mjs's `untilOwn`); every other wait keeps its bound)
+followLog()
+const until = async (what, ms, f, own) => {
+  if (own !== undefined) { await untilOwn(what, async () => (await f()) ? true : undefined, ms, own, 500); return }
   const deadline = Date.now() + ms
   while (!(await f())) { if (Date.now() > deadline) throw new Error(`${what}, after ${ms} ms`); await sleep(500) }
 }
@@ -75,7 +82,8 @@ let heldWorker
 await check("trigger-at-kept", async () => {
   const caller = await plan("a", 1, 9000, 0)
   if (!caller.startsWith("ShemFunction(")) throw new Error(`plan answered ${caller}`)
-  await until("it did not run", 25000, async () => log("a").some((e) => e.done))
+  const a = workerOwn()
+  await until("it did not run", 25000, async () => { const es = log("a"); a.learn(es[0]?.agent); return es.some((e) => e.done) }, a)
   // (once: nothing left that could run it again, from exact state, then its runs counted by its key (ticket 284: a 4 s
   // sleep before the count proved nothing of a run coming later, the mutant `timed-run-late`): no timer agent keeps an
   // entry naming its key, and its worker holds its one run, finished, and nothing queued naming it (onceOf). Golem
@@ -85,7 +93,7 @@ await check("trigger-at-kept", async () => {
   const noteAgent = ran[0]?.agent
   if (typeof noteAgent !== "string") throw new Error(`no worker in its log: ${JSON.stringify(ran)}`)
   // (its log's last entry is written inside its run: the run's end in its worker's oplog waited for, as a state)
-  await until(`its run (tk-${run}-a-1) in ${noteAgent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(noteAgent), `tk-${run}-a-1`, undefined, noteAgent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") })
+  await until(`its run (tk-${run}-a-1) in ${noteAgent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(noteAgent), `tk-${run}-a-1`, undefined, noteAgent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") }, agentOwn(noteAgent))
   const left = onceOf(await oplogOf(noteAgent), timedPending(), { key: `tk-${run}-a-1`, noteAgent })
   if (left.length > 0) throw new Error(`not once: ${left.join("; ")}`)
   const es = log("a")
@@ -155,22 +163,23 @@ const saidStuck = async (agent, atResume) => {
 }
 await check("trigger-at-crash", async () => {
   await plan("b", 2, 500, 4000)
-  await until("it did not start", 20000, async () => log("b").length > 0)
+  const b = workerOwn()
+  await until("it did not start", 20000, async () => { const es = log("b"); b.learn(es[0]?.agent); return es.length > 0 }, b)
   const [first] = log("b")
   const at = Date.now()
   const hit = await fetch(`${workerPath(first.agent)}/interrupt`, { method: "POST", headers: auth, signal: AbortSignal.timeout(10_000) })
   if (hit.status !== 200) throw new Error(`its interrupt answered ${hit.status}: ${(await hit.text()).slice(0, 200)}`)
-  await until(`the interrupt did not land inside run b's invocation (tk-${run}-b-2) of ${first.agent}`, 5000, () => interruptedSince(first.agent, at - 50, `tk-${run}-b-2`))
+  await until(`the interrupt did not land inside run b's invocation (tk-${run}-b-2) of ${first.agent}`, 5000, () => interruptedSince(first.agent, at - 50, `tk-${run}-b-2`), b)
     .catch((e) => { throw new Error(`${e.message}${lastRun?.refusal ? `: ${lastRun.refusal}` : ""}`) })
   // (the worker's oplog as the resume finds it, for the failure's account below: ticket 32's landing, a resumed
   // worker whose replay never finished, Golem's cursor waiting on a durable call's completion, 2026-12-23)
   const atResume = await oplogOf(first.agent).catch((e) => ({ unread: String(e?.message ?? e) }))
   const back = await fetch(`${workerPath(first.agent)}/resume`, { method: "POST", headers: auth, signal: AbortSignal.timeout(10_000) })
   if (back.status !== 200) throw new Error(`its resume answered ${back.status}: ${(await back.text()).slice(0, 200)}`)
-  await until("it did not end after its worker was interrupted and resumed", 30000, async () => log("b").some((e) => e.done))
+  await until("it did not end after its worker was interrupted and resumed", 30000, async () => log("b").some((e) => e.done), b)
     .catch(async (e) => { await saidStuck(first.agent, atResume); throw e })
   // (once, as trigger-at-kept's: nothing kept or queued that could run it again, then its runs counted; no sleep)
-  await until(`its run (tk-${run}-b-2) in ${first.agent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(first.agent), `tk-${run}-b-2`, undefined, first.agent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") })
+  await until(`its run (tk-${run}-b-2) in ${first.agent} had not finished`, 25000, async () => { const r = runOfMark(await oplogOf(first.agent), `tk-${run}-b-2`, undefined, first.agent); return r.finished === true || /invocations of .* name/.test(r.refusal ?? "") }, b)
   const left = onceOf(await oplogOf(first.agent), timedPending(), { key: `tk-${run}-b-2`, noteAgent: first.agent })
   if (left.length > 0) throw new Error(`not once: ${left.join("; ")}`)
   const es = log("b")

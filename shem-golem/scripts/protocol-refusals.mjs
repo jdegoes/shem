@@ -15,6 +15,10 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { envelope, PROTOCOL } from "./envelope.mjs"
 import { items } from "./oplog-items.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const [runText, main] = process.argv.slice(2)
 const run = Number(runText)
@@ -25,7 +29,7 @@ const OLD = PROTOCOL - 1
 const NONSENSE = { nonsense: true }
 const key = `arg:{"run":${run + 5}}`
 const alarm = `ShemAlarmrun("arg:{\\"run\\":${run + 5}}")`
-const ring = () => fetch(`${base}/alarmrun/${encodeURIComponent(key)}/ring`, { method: "POST", body: JSON.stringify({ millis: 10 }), signal: AbortSignal.timeout(90_000) })
+const ring = () => fetch(`${base}/alarmrun/${encodeURIComponent(key)}/ring`, { method: "POST", body: JSON.stringify({ millis: 10 }), signal: ownSignal(90_000, routeOwn(`${base}/alarmrun/${encodeURIComponent(key)}/ring`)) })
   .then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e.name}`)
 /** An awaited CLI call of `method` at the previous protocol: its text (an enveloped method answers a result). */
 const oldCall = (agent, method) => {

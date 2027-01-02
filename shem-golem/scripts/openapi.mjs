@@ -11,6 +11,10 @@ import { Cause, Effect, Exit, Layer, Schema, Scope } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Fn, Http, Method, ShemProvider } from "shem"
 import { normalized, openApiChecks } from "shem/test-properties/openapi"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -42,7 +46,7 @@ const scope = Effect.runSync(Scope.make())
 const env = Layer.mergeAll(ShemProvider.host(counter), ShemProvider.host(ticker), fnTick).pipe(Layer.provideMerge(ShemProvider.memory))
 const context = await Effect.runPromise(Layer.buildWithScope(env, scope))
 const handle = await Effect.runPromise(Effect.provideContext(Http.handler(...definitions), context))
-const router = (s) => fetch(`${base}${s.path}`, { method: "POST", headers: s.headers, signal: AbortSignal.timeout(30000), ...(s.body !== undefined ? { body: s.body } : {}) })
+const router = (s) => fetch(`${base}${s.path}`, { method: "POST", headers: s.headers, signal: ownSignal(30000, routeOwn(`${base}${s.path}`)), ...(s.body !== undefined ? { body: s.body } : {}) })
 const local = (s) => handle(new Request(`http://shem${s.path}`, { method: "POST", headers: s.headers, ...(s.body !== undefined ? { body: s.body } : {}) }))
 
 let failed = false

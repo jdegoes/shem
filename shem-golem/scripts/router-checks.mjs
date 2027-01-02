@@ -15,6 +15,7 @@ import { deleting, skipUnlessDeleting } from "./deletion.mjs"
 import { runsOf, workerSlot } from "./pool-slots.mjs"
 import { lateRunEnded } from "./call-judges.mjs"
 import { creatingMs, followLog, ownDeadline, ownOf, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -125,7 +126,7 @@ await check("router-cancel", async () => {
     if (opened !== 1) throw new Error(`the control's call never opened (${opened})`)
     const began = Date.now()
     // (a far deadline only so that a router that never ends fails the check rather than hanging it)
-    const r = await hangRaw(run + 2, { "x-shem-test-inject-cancel": "1000" }, AbortSignal.timeout(60_000))
+    const r = await hangRaw(run + 2, { "x-shem-test-inject-cancel": "1000" }, ownSignal(60_000, routeOwn(`${base}/hangs/${encodeURIComponent(`arg:{"run":${run + 2}}`)}/hang`)))
     const text = await r.text(), took = Date.now() - began
     cancelTook = took
     if (r.status !== 409 || text !== '{"interrupted":true}') throw new Error(`the router answered ${r.status} ${text}`)
@@ -200,7 +201,7 @@ await check("router-stream-live-ndjson", async () => {
 // `lateForTest`); the router answers once the end is in, and its trace says the end came before one of its elements.
 // Before, the inbox gave the end as soon as nothing was left over, and the caller heard 1, 3, then the end.
 const lateCall = async (url) => {
-  const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 3 }), headers: { "x-shem-test-late-element": "1" }, signal: AbortSignal.timeout(60000) })
+  const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 3 }), headers: { "x-shem-test-late-element": "1" }, signal: ownSignal(60000, routeOwn(url)) })
   return { status: r.status, text: (await r.text()).split("\n").filter((l) => l !== "").join("|"), trace: r.headers.get("x-shem-trace") }
 }
 const lateHeld = /the end came before 1 of its elements/
@@ -273,7 +274,7 @@ await check("router-own-environment", async () => {
   // "other" either way; an inbox the region's push made fails the read, `ownMade`. The worker, the inbox's reader,
   // opens it before it sends the call (Invariant Q), so no push makes it: `x-shem-test-push-first`, main's hook for a
   // first push before the reader's take, has no path in the worker and changes nothing here)
-  const streamed = await fetch(`${base}/fn/fnregions`, { method: "POST", body: JSON.stringify({ run: `other-${run}` }), headers: { "x-shem-test-push-first": "1" }, signal: AbortSignal.timeout(60000) })
+  const streamed = await fetch(`${base}/fn/fnregions`, { method: "POST", body: JSON.stringify({ run: `other-${run}` }), headers: { "x-shem-test-push-first": "1" }, signal: ownSignal(60000, routeOwn(`${base}/fn/fnregions`)) })
   const lines = (await streamed.text()).split("\n").filter((l) => l !== "")
   got["a function's worker's inbox (fnregions)"] = streamed.status === 200 && lines.length === 2 && lines[0] === '{"element":"other"}' && lines[1] === '{"result":"done"}' ? "other" : `${streamed.status} ${lines.join("|").slice(0, 400)}`
   const cli = invokeCli(`ShemCall("cli-${run}")`, "invoke", "region", `arg:${JSON.stringify({ run: `cli-${run}` })}`, "read", "")
@@ -339,7 +340,7 @@ if (!deleting) skipUnlessDeleting("router-first-call-stall-gone")
 await check("router-first-call-stall", async () => {
   const timed = async (what, path, body, stall, bound) => {
     const t = Date.now()
-    const r = await fetch(`${base}${path}`, { method: "POST", body, headers: { "x-shem-test-stall-first": stall }, signal: AbortSignal.timeout(bound + 30_000) })
+    const r = await fetch(`${base}${path}`, { method: "POST", body, headers: { "x-shem-test-stall-first": stall }, signal: ownSignal(bound + 30_000, routeOwn(`${base}${path}`)) })
     const text = await r.text()
     return { what, status: r.status, text, ms: Date.now() - t, bound, late: r.headers.get("x-shem-test-late"), trace: r.headers.get("x-shem-trace") }
   }
@@ -450,7 +451,7 @@ await check("router-receives", async () => {
       else { line({ element: "." }); c.close() }
     }
   })
-  const r = await fetch(`${base}/echoer/${encodeURIComponent(`arg:{"run":${run}}`)}/talk`, { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: AbortSignal.timeout(60000) })
+  const r = await fetch(`${base}/echoer/${encodeURIComponent(`arg:{"run":${run}}`)}/talk`, { method: "POST", body, duplex: "half", headers: { "content-type": "application/x-ndjson" }, signal: ownSignal(60000, routeOwn(`${base}/echoer/${encodeURIComponent(`arg:{"run":${run}}`)}/talk`)) })
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
   const lines = []
   let rest = ""
@@ -477,7 +478,7 @@ await check("router-caller-gone-then-end", async () => {
   await gone
   await sleep(3000)   // (the call ended at about 2 s, with no caller)
   const started = Date.now()
-  const r = await fetch(path, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: AbortSignal.timeout(30000) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e}`)
+  const r = await fetch(path, { method: "POST", body: JSON.stringify({ millis: 100 }), signal: ownSignal(30000, routeOwn(path)) }).then(async (x) => `${x.status} ${await x.text()}`, (e) => `no answer: ${e}`)
   if (r !== '200 "rang"') throw new Error(`a later call answered ${r} after ${Date.now() - started} ms`)
   if (Date.now() - started > 10000) throw new Error(`a later call took ${Date.now() - started} ms`)
 })
@@ -494,7 +495,7 @@ await check("other-component-no-helper-agents", async () => {
     .exec(await (await fetch(`${need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(10000) })).text())?.[1] ?? NaN)
   const made = async (url) => {
     const before = await fresh()
-    const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 1 }), signal: AbortSignal.timeout(60000) })
+    const r = await fetch(url, { method: "POST", body: JSON.stringify({ to: 1 }), signal: ownSignal(60000, routeOwn(url)) })
     const text = await r.text()
     if (r.status !== 200 || !text.includes('"result"')) throw new Error(`${url}: ${r.status} ${text.slice(0, 200)}`)
     return (await fresh()) - before
@@ -525,7 +526,7 @@ await check("other-component-no-helper-agents", async () => {
 // Http.provider has the call die with it; before, effect-golem failed the router's invocation and Golem answered 502
 // "Raw HTTP upstream failed", nothing of Shem's in it
 await check("router-defect", async () => {
-  const r = await fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": "1" }, signal: AbortSignal.timeout(60000) })
+  const r = await fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": "1" }, signal: ownSignal(60000, routeOwn(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`)) })
   const text = await r.text()
   if (r.status !== 500 || !text.includes('"defect"')) throw new Error(`answered ${r.status}: ${text.slice(0, 200)}`)
 })
@@ -534,8 +535,8 @@ await check("router-defect", async () => {
 // counts those dropped: 70 failures leave 64, the latest of them last. Before, the cause was logged only in the router's
 // own oplog, deleted 2 s after its request, and could be seen only by putting it into the body, ticket 32)
 await check("router-failure-logged", async () => {
-  const die = (i) => fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": `${run}-${i}` }, signal: AbortSignal.timeout(60000) }).then(async (r) => ({ status: r.status, text: await r.text() }))
-  const read = async () => { const r = await fetch(`${base}/~log`, { method: "POST", signal: AbortSignal.timeout(60000) }); const text = await r.text(); if (r.status !== 200) throw new Error(`/~log answered ${r.status}: ${text.slice(0, 200)}`); return JSON.parse(text) }
+  const die = (i) => fetch(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`, { method: "POST", headers: { "x-shem-test-die": `${run}-${i}` }, signal: ownSignal(60000, routeOwn(`${base}/keyer/${encodeURIComponent(`arg:{"run":${run}}`)}/go`)) }).then(async (r) => ({ status: r.status, text: await r.text() }))
+  const read = async () => { const r = await fetch(`${base}/~log`, { method: "POST", signal: ownSignal(60000, routeOwn(`${base}/~log`)) }); const text = await r.text(); if (r.status !== 200) throw new Error(`/~log answered ${r.status}: ${text.slice(0, 200)}`); return JSON.parse(text) }
   const before = await read()
   for (let i = 0; i < 70; i++) {
     const r = await die(i)

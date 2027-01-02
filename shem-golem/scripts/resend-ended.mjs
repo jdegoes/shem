@@ -12,6 +12,10 @@ import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { items, methodOf } from "./oplog-items.mjs"
 import { envelope } from "./envelope.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const [runText, component] = process.argv.slice(2)
 const run = Number(runText)
@@ -25,7 +29,7 @@ const check = async (name, f) => {
 }
 const golem = (args, ms = 120_000) => new Promise((done) => execFile("golem", args, { encoding: "utf8", timeout: ms, maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => done({ ok: !e, out: out ?? "", err: `${err ?? ""}${e?.message ?? ""}` })))
 const post = async (path, body) => {
-  const r = await fetch(`${base}${path}`, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${base}${path}`, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), signal: ownSignal(60_000, routeOwn(`${base}${path}`)) })
   return { status: r.status, text: await r.text() }
 }
 /** An agent's oplog from `from` on, through Golem's REST API, paged by its cursor; a read that fails throws. */

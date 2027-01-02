@@ -199,6 +199,13 @@ if part setup; then
   # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits); a wait's, from its own agents'
   # last record (ticket 496; progress-count-all, progress-since-start, progress-never-shows-waits, routers-unlearned)
   node scripts/creations-check.mjs --mutants || exit 1
+  # a router request's own agents named from its URL, its router and its actor's agent (ticket 494, scripts/route-own.mjs;
+  # mutants shem-only, key-encoded, fn-as-actor, escape-dropped, router-dropped); a pooled worker's call's, learned from
+  # the first record naming its worker (part c; worker-relearned, worker-known-early, worker-unlearned)
+  node scripts/route-own-check.mjs --mutants || exit 1
+  # the shared part's curls cut at their bound net of their own agents' creations, not by curl's -m (ticket 494 part e,
+  # scripts/own-curl.mjs; mutants wall, exit-curls, no-kill)
+  node scripts/own-curl-check.mjs --mutants || exit 1
   # the run's look at its agents judged by progress, a line per page answered under the hang guard, never by a bound
   # on a page (ticket 490, scripts/run-agents.mjs; mutants page-bound, silent-pages, heartbeat, cursor-unchecked)
   node scripts/run-agents-check.mjs --mutants || exit 1
@@ -504,14 +511,14 @@ ok="$H/shem/otick"; okey="arg%3A%7B%22run%22%3A%22s$run%22%7D"
 oc="$(st -X POST -d '{"to":3}' "$ok/$okey/nope") $(st -X POST -d '{"to":"x"}' "$ok/$okey/count") $(st -X POST -d '{"to":3}' "$ok/arg%3A%7B%22run%22%3A5%7D/count") $(st -X POST -d '{"run":5}' "$ok") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count") $(st -X POST -d '{"to":3}' "$ok/create%3Anever-$run/count/receipts")" || true
 if [[ "$oc" == "404 400 400 400 404 404" ]]; then echo "ok - http-statuses-other-component"; else echo "not ok - http-statuses-other-component: $oc"; fail=1; fi
 # an id created through the router is there: called, it answers (its creation came before the call)
-ock=$(curl -s -m 30 -X POST -d "{\"run\":\"c$run\"}" "$ok" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{console.log(encodeURIComponent(JSON.parse(s).key))}catch{console.log("none")}})') || true
-occ=$(curl -s -m 60 -X POST -d '{"to":2}' "$ok/$ock/count") || true
+ock=$(node scripts/own-curl.mjs 30 curl -s -X POST -d "{\"run\":\"c$run\"}" "$ok" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{try{console.log(encodeURIComponent(JSON.parse(s).key))}catch{console.log("none")}})') || true
+occ=$(node scripts/own-curl.mjs 60 curl -s -X POST -d '{"to":2}' "$ok/$ock/count") || true
 if [[ "$occ" == *'{"element":2}'*'"result":"done"'* ]]; then echo "ok - created-other-component"; else echo "not ok - created-other-component: $ock $occ"; fail=1; fi
 # a function's implementation uses the whole client API in its worker agent (ticket 17: only triggerAt was offered, so
 # it failed): called by an actor, and through the router's /fn/ route (ticket 18)
 api="called=$((run + 1)) created=101 streamed=1,2,3 fed=10,20:3 attached=102 triggered=104 function=true heard=true ghost=true never=true"
 check client-api "$api" apiuser "arg:{\"run\":$run}" go "{\"start\":$run}"
-fa=$(curl -s -m 120 -X POST -d "{\"start\":$((run + 500))}" "$H/shem/fn/clientapi") || true
+fa=$(node scripts/own-curl.mjs 120 curl -s -X POST -d "{\"start\":$((run + 500))}" "$H/shem/fn/clientapi") || true
 if [[ "$fa" == "\"called=$((run + 501)) ${api#* }\"" ]]; then echo "ok - client-api-http"; else echo "not ok - client-api-http: $fa"; fail=1; fi
 # a request to an actor that cannot start (its argument key does not decode as its constructor argument) ends,
 # failed (decision 185); the key is new each run (an agent keeps the revision it was created with)
@@ -529,10 +536,10 @@ check other-component-key "written" poker 'arg:' poke "{\"target\":{\"actor\":\"
 check other-component-read "poked" workspace "arg:{\"name\":\"p$run\",\"extra\":1}" read '{"path":"note.md"}'
 # the router streams another component's streaming method as NDJSON, elements and all (decision 201),
 # and answers 404 for an actor type no component hosts, as Http.handler does
-os=$(curl -s -m 60 -X POST -d '{"to":3}' "$H/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count") || true
+os=$(node scripts/own-curl.mjs 60 curl -s -X POST -d '{"to":3}' "$H/shem/otick/arg%3A%7B%22run%22%3A%22r$run%22%7D/count") || true
 if [[ "$os" == *'{"element":1}'*'{"element":3}'*'"result":"done"'* ]]; then echo "ok - other-component-stream"; else echo "not ok - other-component-stream: $os"; fail=1; fi
 # an argument whose values include null and void, sent as no body, arrives as undefined, not null (decision 257)
-nv=$(curl -s -m 60 -X POST "$H/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv") || true
+nv=$(node scripts/own-curl.mjs 60 curl -s -X POST "$H/shem/voidarg/arg%3A%7B%22run%22%3A$run%7D/nv") || true
 if [[ "$nv" == '"undefined"' ]]; then echo "ok - void-member-no-body"; else echo "not ok - void-member-no-body: $nv"; fail=1; fi
 # the same through the other component's waiter, which has not the definition (decision 258)
 nvo=$(perl -e 'alarm 60; exec @ARGV' golem agent invoke -L "ShemOtherCall(\"$run-nv-other\")" invoke voidarg "arg:{\"run\":$((run + 60))}" nv '' 2>&1 | tail -1) || true
@@ -543,8 +550,8 @@ if [[ "$ns" == "404" ]]; then echo "ok - unknown-actor-type"; else echo "not ok 
 # fuel for copying to the host exhausted, after the invocation had run (adversarial pass 95)
 bigk="arg%3A%7B%22name%22%3A%22big$run%22%7D"
 python3 -c "import json; print(json.dumps({'path':'big.txt','content':'a'*(3*1024*1024)}))" > golem-temp/big-$run.json
-bw=$(curl -s -o /dev/null -w '%{http_code}' -m 300 -X POST --data-binary @golem-temp/big-$run.json "$H/shem/workspace/$bigk/write") || true
-br=$(curl -s -o golem-temp/big-$run.out -w '%{http_code}' -m 300 -X POST -d '{"path":"big.txt"}' "$H/shem/workspace/$bigk/read") || true
+bw=$(node scripts/own-curl.mjs 300 curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary @golem-temp/big-$run.json "$H/shem/workspace/$bigk/write") || true
+br=$(node scripts/own-curl.mjs 300 curl -s -o golem-temp/big-$run.out -w '%{http_code}' -X POST -d '{"path":"big.txt"}' "$H/shem/workspace/$bigk/read") || true
 bl=$(wc -c < golem-temp/big-$run.out | tr -d ' '); rm -f "$D/golem-temp/big-$run.json" "$D/golem-temp/big-$run.out"
 if [[ "$bw $br $bl" == "200 200 $((3 * 1024 * 1024 + 2))" ]]; then echo "ok - http-big-result"; else echo "not ok - http-big-result: write $bw, read $br, $bl bytes"; fail=1; fi
 # a value holding an object key "$bigint" (a file so named) is the user's, not a bigint tag of the wire codec
@@ -567,8 +574,8 @@ check intercept-refused "unknown item" gate "arg:{\"run\":$run}" quote '{"item":
 check long-key "pong" caller83 "arg:{\"run\":$run}" go '{"len":600}'
 check long-key-alive "alive" caller83 "arg:{\"run\":$run}" alive ''
 lk=$(node -e 'console.log(encodeURIComponent("arg:"+JSON.stringify({name:"L"+process.argv[1]+"x".repeat(600)})))' "$run")
-lw=$(curl -s -m 60 -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "$H/shem/workspace/$lk/write") || true
-lr=$(curl -s -m 60 -X POST -d '{"path":"a.md"}' "$H/shem/workspace/$lk/read") || true
+lw=$(node scripts/own-curl.mjs 60 curl -s -o /dev/null -w '%{http_code}' -X POST -d '{"path":"a.md","content":"long"}' "$H/shem/workspace/$lk/write") || true
+lr=$(node scripts/own-curl.mjs 60 curl -s -X POST -d '{"path":"a.md"}' "$H/shem/workspace/$lk/read") || true
 if [[ "$lw $lr" == '200 "long"' ]]; then echo "ok - long-key-http"; else echo "not ok - long-key-http: $lw $lr"; fail=1; fi
 # through the router as through Http.handler (tickets 2, 3): the caller's idempotency key reaches the actor, a caller
 # that goes away interrupts its invocation, a stream's elements arrive as they are emitted, a method that receives is
@@ -721,7 +728,7 @@ wh=$(node scripts/whom-held.mjs "$run" 2>&1) && whs=0 || whs=1
 fw=$(echo "$wh" | awk '$1 == "fn" { print $2 }'); fh=$(echo "$wh" | awk '$1 == "fn" { print $3 }')
 hw=$(echo "$wh" | awk '$1 == "hears" { print $2 }'); hh=$(echo "$wh" | awk '$1 == "hears" { print $3 }')
 mh=$(bounded - golem agent invoke -L "ShemCall(\"$run-whom-me\")" invoke whom "$wk" me '' 2>&1 | grep -a -o "ext-$uuid" | head -1) || true
-rh=$(curl -s -m 30 -X POST "$H/shem/whom/$wkp/me" | grep -a -o "[a-z]*-$uuid" | head -1) || true
+rh=$(node scripts/own-curl.mjs 30 curl -s -X POST "$H/shem/whom/$wkp/me" | grep -a -o "[a-z]*-$uuid" | head -1) || true
 gh=$(curl -s -m 3 -X POST "$H/shem/whom/$wkp/wait" | grep -a -o "[a-z]*-$uuid" | head -1) || true
 # (each agent found is checked; a handle not found is a failure too)
 # (the waiters are not among them: ephemeral, Golem ends them, Invariant Q step 2e)

@@ -21,6 +21,10 @@ import { workerSlot } from "./pool-slots.mjs"
 import { outgoingCallOf } from "./call-judges.mjs"
 import { writeEvidence } from "./evidence.mjs"
 import { items, omittedOf } from "./oplog-items.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 // (SIZE past Golem's `max_inline_oplog_entry_size`, 1 MiB by default: at 256 KiB none of 587 entries was omitted)
 const SIZE = 1536 * 1024, COUNT = 2, HOLD_MS = 40_000, HELPERS_GONE = 40_000
@@ -43,7 +47,7 @@ const rest = async (path) => {
 }
 const component = (() => { const o = execFileSync("golem", ["component", "get", "-L", "shemgolem:effect-main", "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return JSON.parse(o.slice(o.indexOf("{"))).componentId })()
 const worker = (name) => `components/${component}/workers/${encodeURIComponent(name)}`
-const post = (path, body) => fetch(`${http}/shem/${path}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(BOUND) })
+const post = (path, body) => fetch(`${http}/shem/${path}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: ownSignal(BOUND, routeOwn(`${http}/shem/${path}`)) })
 
 const name = `op-${run}`
 const noteKey = encodeURIComponent(`arg:${JSON.stringify({ name })}`)

@@ -48,9 +48,14 @@ import { writeEvidence } from "./evidence.mjs"
 import { followLog, ownOf, ownSignal, untilOwn } from "./creations.mjs"
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
+import { agentOwn, routeOwn } from "./route-own.mjs"
 
 const run = Number(process.argv[2])
 const other = process.argv[3]
+// (DR-2 reads the other component's agents by its id, which test.sh passes; a run given none (`none`, as test.sh
+// passes when it finds no such component, or no argument) fails DR-2 saying so, not with Golem's 400 for a component
+// named "none": ticket 524's live run, whose launcher passed `none`)
+const otherGiven = other !== undefined && other !== "" && other !== "none"
 const http = need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")
 const mainBase = `${http}/shem`
 const api = need("SHEM_GOLEM_API_URL").replace(/\/+$/, "")
@@ -227,7 +232,8 @@ const handleOf = async (worker) => {
 }
 /** A function call's pooled worker done with it: its claim slot no longer holds the call (decision 598: a pooled
  *  worker is never deleted, with deletion on or off; its slot freed is its release). */
-const slotFreed = (worker, handle) => until(`${worker}'s claim slot freed of ${handle}`, async () => (await workerSlot(worker))?.call?.handle !== handle ? true : undefined)
+// (judged by the worker's own progress, ticket 494 part c: the worker ends its call, and frees its slot, as it logs)
+const slotFreed = (worker, handle) => until(`${worker}'s claim slot freed of ${handle}`, async () => (await workerSlot(worker))?.call?.handle !== handle ? true : undefined, 60_000, agentOwn(worker))
 
 /** The call inboxes (`wk-…`) an agent's oplog shows it has reached, from its first entry that names `mark` on (a
  *  pooled worker runs other calls before this one, decision 598: `mark`, a string only this run's wire holds). (Golem's REST oplog of a running agent lags it,
@@ -256,7 +262,7 @@ const inboxesReached = async (agent, mark) => {
 await check("DR-1 a call completed to an agent deleted since is not made again when its caller is replayed", async () => {
   const start = (run % 100_000) + 7
   const note = `dr1-${run}`, key = `arg:{"start":${start}}`
-  const answered = routed(`${mainBase}/fn/replaycheck`, { method: "POST", body: JSON.stringify({ key, note }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(240_000) })
+  const answered = routed(`${mainBase}/fn/replaycheck`, { method: "POST", body: JSON.stringify({ key, note }), headers: { "content-type": "application/json" }, signal: ownSignal(240_000, routeOwn(`${mainBase}/fn/replaycheck`)) })
     .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
   const promise = await until("the worker parked", () => noteOf(`${note}-promise`), 60_000, noteOwn(`${note}-promise`))
   const worker = await noteOf(note)
@@ -267,7 +273,7 @@ await check("DR-1 a call completed to an agent deleted since is not made again w
   await until("its call inboxes' slots freed", async () => { for (const h of inboxes) if (await heldIn(h) !== undefined) return undefined; return true })
   golem("agent", "interrupt", "-L", worker)
   golem("agent", "resume", "-L", worker)
-  const released = await routed(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: promise }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) })
+  const released = await routed(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: promise }), headers: { "content-type": "application/json" }, signal: ownSignal(60_000, routeOwn(`${mainBase}/fn/releasepromise`)) })
   assert.equal(released.status, 200, `releasepromise: ${await released.text()}`)
   const heard = await Promise.race([answered, new Promise((r) => setTimeout(() => r({ status: 0, text: "no answer within 60 s of its release" }), 60_000))])
   assert.equal(heard.status, 200, heard.text)
@@ -275,6 +281,7 @@ await check("DR-1 a call completed to an agent deleted since is not made again w
 })
 
 await check("DR-2 an agent's metadata, read by another agent, makes no agent, and an init's trigger has made its agent once it returns", async () => {
+  assert.ok(otherGiven, `it needs the other component's id (the second argument, as test.sh passes it), and was given ${JSON.stringify(other ?? "")}`)
   const mine = probe("hrcounter", `create:dr2-${run}`, `{"start":1}`)
   assert.deepEqual(mine, { before: { _tag: "absent" }, after: { _tag: "present", revision: mine.after.revision } }, JSON.stringify(mine))
   const never = `create:dr2-never-${run}`
@@ -282,7 +289,7 @@ await check("DR-2 an agent's metadata, read by another agent, makes no agent, an
   assert.equal(await known(mainComponent, `ShemHrcounter(${JSON.stringify(never)})`), false, "the read made the agent")
   // (another component's actor type: an agent made by a call through the router, and one never made)
   const key = `arg:{"run":"dr2-${run}"}`
-  const made = await fetch(`${http}/shem-other/otick/${encodeURIComponent(key)}/count`, { method: "POST", body: JSON.stringify({ to: 1 }), headers: { accept: "application/x-ndjson" }, signal: AbortSignal.timeout(60_000) })
+  const made = await fetch(`${http}/shem-other/otick/${encodeURIComponent(key)}/count`, { method: "POST", body: JSON.stringify({ to: 1 }), headers: { accept: "application/x-ndjson" }, signal: ownSignal(60_000, routeOwn(`${http}/shem-other/otick/${encodeURIComponent(key)}/count`)) })
   await made.text()
   assert.equal(made.status, 200, "otick count")
   const theirs = probe("otick", key, "")
@@ -295,7 +302,7 @@ await check("DR-2 an agent's metadata, read by another agent, makes no agent, an
 await check("DR-3 no agent is made for an id never created, nor for a key spelled otherwise than its definition spells it", async () => {
   const caller = `${mainBase}/idcaller/${encodeURIComponent(`arg:{"run":${run}}`)}/call`
   const call = async (key) => {
-    const r = await fetch(caller, { method: "POST", body: JSON.stringify({ key }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(90_000) })
+    const r = await fetch(caller, { method: "POST", body: JSON.stringify({ key }), headers: { "content-type": "application/json" }, signal: ownSignal(90_000, routeOwn(caller)) })
     const text = await r.text()
     assert.equal(r.status, 200, `idcaller ${key}: ${r.status} ${text}`)
     return JSON.parse(text)
@@ -311,7 +318,7 @@ await check("DR-3 no agent is made for an id never created, nor for a key spelle
   assert.equal(await known(mainComponent, `ShemHrcounter(${JSON.stringify(`arg:{"start":${start}}`)})`), true, "the actor's own agent")
   // (an agent's exists, through the router: no agent made either)
   const asked = `create:never-dr3x-${run}`
-  const r = await routed(`${mainBase}/hrcounter/${encodeURIComponent(asked)}/next`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+  const r = await routed(`${mainBase}/hrcounter/${encodeURIComponent(asked)}/next`, { method: "POST", signal: ownSignal(60_000, routeOwn(`${mainBase}/hrcounter/${encodeURIComponent(asked)}/next`)) })
   await r.text()
   assert.equal(r.status, 404, "the router's call of an id never created")
   assert.equal(await known(mainComponent, `ShemHrcounter(${JSON.stringify(asked)})`), false, "an agent was made by the router's exists")
@@ -319,7 +326,7 @@ await check("DR-3 no agent is made for an id never created, nor for a key spelle
 
 await check("DR-4 a wire to an agent not there goes through no relay", async () => {
   const key = `arg:{"run":${run + 1}}`
-  const r = await routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`, { method: "POST", body: JSON.stringify({ key: `create:never-dr4-${run}` }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(90_000) })
+  const r = await routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`, { method: "POST", body: JSON.stringify({ key: `create:never-dr4-${run}` }), headers: { "content-type": "application/json" }, signal: ownSignal(90_000, routeOwn(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`)) })
   const text = await r.text()
   assert.equal(r.status, 200, `idcaller: ${r.status} ${text}`)
   assert.equal(JSON.parse(text), "interrupted", "a call of an id never created")
@@ -332,7 +339,7 @@ await check("DR-5 a send its agent's presence cache answered is replayed from a 
   assert.equal(probe("hrcounter", warm, `{"start":1}`).after._tag, "present", "the warm target made")
   const key = `arg:{"run":${run + 2}}`, agent = `ShemIdcaller(${JSON.stringify(key)})`
   // (a first call: its agent reads the target's metadata and keeps it, present, in its state)
-  const first = await routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`, { method: "POST", body: JSON.stringify({ key: warm }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(90_000) })
+  const first = await routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`, { method: "POST", body: JSON.stringify({ key: warm }), headers: { "content-type": "application/json" }, signal: ownSignal(90_000, routeOwn(`${mainBase}/idcaller/${encodeURIComponent(key)}/call`)) })
   // (the CLI's oplog: the second send's metadata read, after which its sender is held)
   const oplog = () => execFileSync("golem", ["agent", "oplog", "-L", agent], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
   assert.equal(JSON.parse(await first.text()), "ok 2", "the warm-up call")
@@ -428,7 +435,7 @@ await check("DR-6 a function call's worker and input slot reach their closing ga
   // `input-unreleased` (the actor's release not sent: the slot's gate never reached))
   const note = `dr6-${run}`, key = `arg:{"run":${run + 3}}`
   const actor = `ShemIdcaller(${JSON.stringify(key)})`
-  const answered = routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/fn`, { method: "POST", body: JSON.stringify({ note }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(120_000) })
+  const answered = routed(`${mainBase}/idcaller/${encodeURIComponent(key)}/fn`, { method: "POST", body: JSON.stringify({ note }), headers: { "content-type": "application/json" }, signal: ownSignal(120_000, routeOwn(`${mainBase}/idcaller/${encodeURIComponent(key)}/fn`)) })
     .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
   const worker = await latched(note)
   // (its input slot, claimed by the worker for the actor's call and held while it runs)
@@ -463,7 +470,7 @@ await check("DR-7 a starter's release waits for its calls to the input slot stil
   const DR7_STARTS = 4
   const start = async (k) => {
     const note = `dr7-${run}-${k}`
-    const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: false }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(180_000) })
+    const answered = routed(`${mainBase}/fn/fnowner`, { method: "POST", body: JSON.stringify({ note, interrupt: false }), headers: { "content-type": "application/json" }, signal: ownSignal(180_000, routeOwn(`${mainBase}/fn/fnowner`)) })
       .then(async (r) => ({ status: r.status, text: await r.text() }), (e) => ({ status: 0, text: String(e) }))
     await until("the owned call held on its latch", () => noteOf(`${note}-in-latch`), 60_000, noteOwn(`${note}-in-latch`))
     await until("the owner waiting to send", () => noteOf(`${note}-go`), 60_000, noteOwn(`${note}-go`))
@@ -629,7 +636,7 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
   const CALL_STARTS = 120_000
   const answered = (async () => {
     for (const by = Date.now() + CALL_STARTS; ;) {
-      const a = await routed(`${mainBase}/fn/fnwaiter`, { method: "POST", body: JSON.stringify({ note, run: hangs }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(300_000) })
+      const a = await routed(`${mainBase}/fn/fnwaiter`, { method: "POST", body: JSON.stringify({ note, run: hangs }), headers: { "content-type": "application/json" }, signal: ownSignal(300_000, routeOwn(`${mainBase}/fn/fnwaiter`)) })
         .then(async (r) => ({ status: r.status, text: await r.text(), at: Date.now() }), (e) => ({ status: 0, text: String(e), at: Date.now() }))
       if (!notStartedUnrun(a.status, a.text) || Date.now() > by) return a
       console.log(`# DR-10: the call not started (503 NotStarted, ran false): sent again`)
@@ -767,7 +774,7 @@ const STEADY_OPS = 200_000
 await check("DR-13 a handler's fiber runs steadily: the sync scheduler, its yields prevented", async () => {
   // (its run found in its pooled worker's oplog by `tag`, unique to this run: the worker is reused, decision 598)
   const tag = `dr13-${process.pid}-${Date.now()}`
-  const r = await routed(`${mainBase}/fn/steadyops`, { method: "POST", body: JSON.stringify({ n: STEADY_OPS, tag }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) })
+  const r = await routed(`${mainBase}/fn/steadyops`, { method: "POST", body: JSON.stringify({ n: STEADY_OPS, tag }), headers: { "content-type": "application/json" }, signal: ownSignal(60_000, routeOwn(`${mainBase}/fn/steadyops`)) })
   const text = await r.text()
   assert.equal(r.status, 200, `steadyops: ${text.slice(0, 300)}`)
   // (its answer: the worker it ran in, and its own fiber's scheduler, decision 687)

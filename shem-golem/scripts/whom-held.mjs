@@ -25,6 +25,10 @@ import { need } from "./env.mjs"
 import { notFailed } from "./agent-state.mjs"
 import { slotOf, workerSlot } from "./pool-slots.mjs"
 import { slotCallOf } from "./call-judges.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /** The callee noting its worker (LATCHED_BOUND as worker-pool.mjs has it: Golem makes a worker, once 71 s under load). */
@@ -56,7 +60,7 @@ const main = async () => {
   const component = await (async () => { const r = await golem(["component", "get", "-L", "shemgolem:effect-main", "--format", "json"]); return JSON.parse(r.out.slice(r.out.indexOf("{"))).componentId })()
   const post = async (path, body, ms) => {
     try {
-      const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+      const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: ownSignal(ms, routeOwn(`${base}${path}`)) })
       return { status: r.status, text: await r.text() }
     } catch (e) { return { status: 0, text: String(e?.message ?? e) } }
   }

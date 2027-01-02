@@ -20,6 +20,10 @@
 import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = process.argv[2] ?? String(Date.now())
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -61,7 +65,7 @@ const seenIdle = async (agent, until) => {
 const keyOf = (which) => `arg:{"run":"${run}-${which}"}`
 const agentOf = (key) => `ShemTurnonce("${key.replace(/"/g, '\\"')}")`
 const call = async (key, method, bound) => {
-  const r = await fetch(`${base}/turnonce/${encodeURIComponent(key)}/${method}`, { method: "POST", signal: AbortSignal.timeout(bound) })
+  const r = await fetch(`${base}/turnonce/${encodeURIComponent(key)}/${method}`, { method: "POST", signal: ownSignal(bound, routeOwn(`${base}/turnonce/${encodeURIComponent(key)}/${method}`)) })
   const text = await r.text()
   return { status: r.status, value: Number(text), text }
 }

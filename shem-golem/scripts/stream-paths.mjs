@@ -37,6 +37,10 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import "./env.mjs"
 import { deployPlace } from "./scratch-app.mjs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const EPHEMERAL_WAIT = 60_000, LONG_MS = EPHEMERAL_WAIT + 10_000, SHORT_MS = 500
 const LONG_BOUND = 2 * LONG_MS, SHORT_BOUND = 3 * 34_000
@@ -146,7 +150,7 @@ const shemPaths = (base, httpRoot, keyOf) => [
   ["shem-call-url", true, (c, t0) => processLines(process.execPath, [shemBin, "call", "slow", JSON.stringify({ run: keyOf(2, c) }), "pair", `millis:=${c.millis}`, "--url", base], t0, c.bound)],
   ["router-http", true, async (c, t0) => {
     const key = encodeURIComponent(`arg:${JSON.stringify({ run: keyOf(3, c) })}`)
-    const r = await fetch(`${base}/slow/${key}/pair`, { method: "POST", body: JSON.stringify({ millis: c.millis }), signal: AbortSignal.timeout(c.bound) })
+    const r = await fetch(`${base}/slow/${key}/pair`, { method: "POST", body: JSON.stringify({ millis: c.millis }), signal: ownSignal(c.bound, routeOwn(`${base}/slow/${key}/pair`)) })
     if (r.status !== 200) throw new Error(`${r.status} ${(await r.text()).slice(0, 300)}`)
     return await readLines(r.body, t0, mutant === "router-buffered")
   }]

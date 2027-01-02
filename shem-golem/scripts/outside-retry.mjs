@@ -27,6 +27,10 @@
 import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -58,7 +62,7 @@ const go = (waiter, key, name, bound) => new Promise((resolve) => {
 /** The outcome in a CLI answer: its last line, the waiter's JSON. */
 const outcome = (r) => r.text.split("\n").filter((l) => l.includes("_tag")).at(-1) ?? r.text
 const total = async (name) => {
-  const r = await fetch(`${base}/hbtally/${encodeURIComponent(`arg:${JSON.stringify({ name: `once-${name}` })}`)}/total`, { method: "POST", signal: AbortSignal.timeout(RETRY_BOUND) })
+  const r = await fetch(`${base}/hbtally/${encodeURIComponent(`arg:${JSON.stringify({ name: `once-${name}` })}`)}/total`, { method: "POST", signal: ownSignal(RETRY_BOUND, routeOwn(`${base}/hbtally/${encodeURIComponent(`arg:${JSON.stringify({ name: `once-${name}` })}`)}/total`)) })
   const t = await r.text()
   const n = Number(/(-?\d+)/.exec(t)?.[1])
   if (r.status !== 200 || !Number.isFinite(n)) throw new Error(`the tally once-${name}: ${r.status} ${t.slice(0, 200)}`)
@@ -119,7 +123,7 @@ const goRest = async (envName, waiter, key, name, bound) => {
   } catch (e) { return { text: String(e), ms: Date.now() - t0, killed: true } }
 }
 const unreadKeys = async () => {
-  const r = await fetch(`${base}/~log/outside-key-unread`, { method: "POST", signal: AbortSignal.timeout(RETRY_BOUND) })
+  const r = await fetch(`${base}/~log/outside-key-unread`, { method: "POST", signal: ownSignal(RETRY_BOUND, routeOwn(`${base}/~log/outside-key-unread`)) })
   const t = await r.text()
   if (r.status !== 200) throw new Error(`~log/outside-key-unread: ${r.status} ${t.slice(0, 200)}`)
   return JSON.parse(t).entries ?? []

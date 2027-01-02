@@ -37,6 +37,10 @@ import assert from "node:assert/strict"
 import { Deferred, Effect, Fiber, Layer, Logger, Schema } from "effect"
 import * as Ch from "effect/Channel"
 import { Actor, Http, Idempotency, Invocation, ShemProvider } from "shem"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -83,7 +87,7 @@ const viaProvider = {
 }
 const segment = (id) => encodeURIComponent(`arg:${JSON.stringify({ id: `${id}-${run}` })}`)
 const posted = async (path, key, body) => {
-  const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: ownSignal(60_000, routeOwn(`${base}${path}`)) })
   const text = await r.text()
   if (r.status !== 200) throw new Error(`${path}: ${r.status} ${text}`)
   return JSON.parse(text)
@@ -92,7 +96,7 @@ const posted = async (path, key, body) => {
 const triggered = async (id, key, by, at) => {
   const method = by === undefined ? "next" : "add"
   const headers = { "content-type": "application/json", prefer: "respond-async", ...(key === undefined ? {} : { "idempotency-key": key }), ...(at === undefined ? {} : { "trigger-at": at.toISOString() }) }
-  const r = await fetch(`${base}/samekey/${segment(id)}/${method}`, { method: "POST", headers, ...(by === undefined ? {} : { body: JSON.stringify({ by }) }), signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${base}/samekey/${segment(id)}/${method}`, { method: "POST", headers, ...(by === undefined ? {} : { body: JSON.stringify({ by }) }), signal: ownSignal(60_000, routeOwn(`${base}/samekey/${segment(id)}/${method}`)) })
   const text = await r.text()
   if (r.status !== 202) throw new Error(`a trigger of ${method}: ${r.status} ${text}`)
 }
@@ -110,7 +114,7 @@ const countReaches = async (x, id, least) => {
 const k = (key) => `${key}-${run}`
 const otherBase = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem-other`
 const postedOther = async (path, key, body) => {
-  const r = await fetch(`${otherBase}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${otherBase}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(key !== undefined ? { "idempotency-key": key } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: ownSignal(60_000, routeOwn(`${otherBase}${path}`)) })
   const text = await r.text()
   if (r.status !== 200) throw new Error(`${path}: ${r.status} ${text}`)
   return JSON.parse(text)

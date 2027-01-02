@@ -28,6 +28,10 @@ import { Actor, Http, Invocation, ShemProvider } from "shem"
 import { agentGone } from "../src/oplog-page.ts"
 import { items } from "./oplog-items.mjs"
 import { oplogEntries } from "./oplog-cursor.mjs"
+import { followLog, ownSignal, untilOwn } from "./creations.mjs"
+import { agentOwn, routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = Number(process.argv[2])
 const component = process.argv[3]
@@ -105,8 +109,11 @@ const deadlineIn = async (comp, record, retention) => {
   if (!l.known) throw new Error(`${record} is not known to Golem before its deadline`)
   return l.looks.length > 0 ? l.looks[0] + retention : undefined
 }
-/** Until `f` answers something other than undefined; a ceiling only, so a check that never sees it fails. */
-const until = async (what, f, ms = 120_000) => {
+/** Until `f` answers something other than undefined; a ceiling only, so a check that never sees it fails. Given
+ *  `own`, the agents the wait is on (the record, or the reader's request: scripts/route-own.mjs), the ceiling is net of
+ *  Golem's creation of them (scripts/creations.mjs, ticket 494 part b). */
+const until = async (what, f, ms = 120_000, own) => {
+  if (own !== undefined) return untilOwn(what, f, ms, own)
   for (const by = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 250))) {
     const v = await f()
     if (v !== undefined) return v
@@ -139,7 +146,7 @@ await check("receipt-retention-bounded", () => go(Effect.gen(function* () {
   // (past each one's deadline, its end's `finish` plus R: an attach hears ReceiptNotFound while the record's agent is
   // still there, the lapse itself, not its deletion)
   const deadlines = []
-  for (const r of receipts) deadlines.push(yield* Effect.promise(() => until(`the end of ${recordOf(r.handle)}`, () => deadlineIn(component, recordOf(r.handle), R))))
+  for (const r of receipts) deadlines.push(yield* Effect.promise(() => until(`the end of ${recordOf(r.handle)}`, () => deadlineIn(component, recordOf(r.handle), R), undefined, agentOwn(recordOf(r.handle)))))
   yield* Effect.promise(() => sleepUntil(Math.max(...deadlines) + 1000))
   const lapsedAt = Date.now()
   for (const r of receipts.slice(0, 2)) {
@@ -215,7 +222,7 @@ await check("receipt-retention-deadline-waker", () => go(Effect.gen(function* ()
   assert.equal(yield* Effect.promise(() => known(wakerOf(r.handle))), deleting, deleting ? "the record's waker does not sleep before its deadline" : "a waker was made for the record, its deletion off")
   const n = yield* Effect.promise(() => invocations(recordOf(r.handle), t0 + 30_000, Date.now()))
   assert.equal(n, 0, `the record was invoked ${n} times between 30 s and 125 s after its submission, its deadline at 130 s`)
-  const deadline = yield* Effect.promise(() => until("the record's end", () => deadlineIn(component, recordOf(r.handle), 130_000)))
+  const deadline = yield* Effect.promise(() => until("the record's end", () => deadlineIn(component, recordOf(r.handle), 130_000), undefined, agentOwn(recordOf(r.handle))))
   yield* Effect.promise(() => sleepUntil(deadline + 1000))
   if (!deleting) assert.ok(yield* Effect.promise(() => known(recordOf(r.handle))), "the record is not there past its deadline, its deletion off")
   notFound(yield* attach(r), "an attach past the deadline")
@@ -233,7 +240,7 @@ await check("receipt-retention-per-submit", () => go(Effect.gen(function* () {
   const c = Actor.client(OTick)({ run: `rs-${run}` })
   const long = yield* Invocation.withRetention(c.count.submit({ to: 1 }), "40 seconds")
   const short = yield* c.count.submit({ to: 1 })
-  const shortBy = yield* Effect.promise(() => until("the short record's end", () => deadlineIn(component, recordOf(short.handle), R)))
+  const shortBy = yield* Effect.promise(() => until("the short record's end", () => deadlineIn(component, recordOf(short.handle), R), undefined, agentOwn(recordOf(short.handle))))
   yield* Effect.promise(() => sleepUntil(shortBy + 1000))
   notFound(yield* attach(short), "an attach past the host's 5 s")
   if (!skipUnlessDeleting("receipt-retention-per-submit-gone")) yield* Effect.promise(() => gone([short.handle], "the record kept the host's 5 s"))
@@ -271,12 +278,12 @@ const deadlineCame = async (record) => {
 }
 /** Until the reader's last word to the record (`leave`, Invariant Q) is in the record's oplog: what its deletion,
  *  with deletion on, waits for; with it off, what the check reads instead. */
-const leftBy = (record, what) => until(`the record left by its ${what} (a leave in its oplog)`, async () => (await looksOf(record, "leave")).looks.length > 0 ? true : undefined, 60_000)
+const leftBy = (record, what) => until(`the record left by its ${what} (a leave in its oplog)`, async () => (await looksOf(record, "leave")).looks.length > 0 ? true : undefined, 60_000, agentOwn(record))
 const gateKey = (n) => encodeURIComponent(`arg:{"run":${n}}`)
-const gatePost = async (n, m) => { const r = await fetch(`${mainBase}/gate/${gateKey(n)}/${m}`, { method: "POST", signal: AbortSignal.timeout(60_000) }); const text = await r.text(); if (r.status !== 200) throw new Error(`gate ${m}: ${r.status} ${text.slice(0, 200)}`); return JSON.parse(text) }
+const gatePost = async (n, m) => { const r = await fetch(`${mainBase}/gate/${gateKey(n)}/${m}`, { method: "POST", signal: ownSignal(60_000, routeOwn(`${mainBase}/gate/${gateKey(n)}/${m}`)) }); const text = await r.text(); if (r.status !== 200) throw new Error(`gate ${m}: ${r.status} ${text.slice(0, 200)}`); return JSON.parse(text) }
 /** An `hbnote`'s text. */
 const noteOf = async (name) => {
-  const r = await fetch(`${mainBase}/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${mainBase}/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`, { method: "POST", signal: ownSignal(60_000, routeOwn(`${mainBase}/hbnote/${encodeURIComponent(`arg:{"name":${JSON.stringify(name)}}`)}/get`)) })
   const text = await r.text()
   if (r.status !== 200) throw new Error(`hbnote get: ${r.status} ${text.slice(0, 200)}`)
   return JSON.parse(text)
@@ -286,17 +293,17 @@ const noteOf = async (name) => {
  *  `<note>-promise`; then gate `g` opened, so 3 and the end come. Its record, the reader's answer to come, and when `g`
  *  was opened. */
 const parkedReader = async (g, latch, note, open = true) => {
-  const sent = await fetch(`${mainBase}/gate/${gateKey(g)}/latched/receipts`, { method: "POST", headers: { "receipt-retention": "2000" }, signal: AbortSignal.timeout(60_000) })
+  const sent = await fetch(`${mainBase}/gate/${gateKey(g)}/latched/receipts`, { method: "POST", headers: { "receipt-retention": "2000" }, signal: ownSignal(60_000, routeOwn(`${mainBase}/gate/${gateKey(g)}/latched/receipts`)) })
   const receipt = JSON.parse(await sent.text())
   assert.equal(sent.status, 202, JSON.stringify(receipt))
   const record = `ShemInbox(${JSON.stringify(receipt.handle)})`
-  const reader = fetch(`${mainBase}/fn/slowreader`, { method: "POST", body: JSON.stringify({ key: receipt.actor.key, handle: receipt.handle, latch, note }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(300_000) })
+  const reader = fetch(`${mainBase}/fn/slowreader`, { method: "POST", body: JSON.stringify({ key: receipt.actor.key, handle: receipt.handle, latch, note }), headers: { "content-type": "application/json" }, signal: ownSignal(300_000, routeOwn(`${mainBase}/fn/slowreader`)) })
     .then(async (r) => ({ status: r.status, text: await r.text() }))
   // (a reader that answers before it parks says why: its answer fails the waits below at once)
   let answered
   void reader.then((x) => { answered = x }, (e) => { answered = { status: 0, text: String(e) } })
   const early = () => { if (answered !== undefined) throw new Error(`the reader answered before it was released: ${answered.status} ${answered.text.slice(0, 300)}`) }
-  try { await until("the reader parked, holding its first elements", async () => { early(); return (note === "" ? (await gatePost(latch, "parked")).length === 1 : (await noteOf(`${note}-promise`)) !== "") ? true : undefined }) }
+  try { await until("the reader parked, holding its first elements", async () => { early(); return (note === "" ? (await gatePost(latch, "parked")).length === 1 : (await noteOf(`${note}-promise`)) !== "") ? true : undefined }, undefined, routeOwn(`${mainBase}/fn/slowreader`)) }
   catch (e) {
     // (what else is known: whether the invocation is parked on its latch, and the reader's own answer, at its ceiling)
     const own = await gatePost(g, "parked").catch((x) => String(x))
@@ -313,7 +320,7 @@ await check("receipt-retention-reader-lease", async () => {
   const { record, reader } = await parkedReader(run, latch, "")
   // (its deadline come: the end after the gate opened plus its 2 s retention (with deletion on, the record's `expire`);
   // the record still there, held by its reader)
-  await until("the record's deadline", () => deadlineCame(record))
+  await until("the record's deadline", () => deadlineCame(record), undefined, agentOwn(record))
   assert.ok((await looksOf(record, "finish")).known, "the record was deleted at its deadline though its reader was attached")
   await gatePost(latch, "open")
   const heard = await reader
@@ -321,7 +328,7 @@ await check("receipt-retention-reader-lease", async () => {
   assert.equal(JSON.parse(heard.text), "1,2,3 done", `the slow reader heard ${heard.text}`)
   await leftBy(record, "reader")
   // (then deleted, once its reader has left: within 60 s, `receipt-retention-deadline-waker`'s bound)
-  if (!skipUnlessDeleting("receipt-retention-reader-lease-gone")) await until("the record deleted after its reader left", async () => (await looksOf(record, "expire")).known ? undefined : true, 60_000)
+  if (!skipUnlessDeleting("receipt-retention-reader-lease-gone")) await until("the record deleted after its reader left", async () => (await looksOf(record, "expire")).known ? undefined : true, 60_000, agentOwn(record))
 })
 
 // (a live reader parked longer than `CALLER_LEASE` (10 s), not stalled, keeps reading its record past the deadline:
@@ -333,12 +340,12 @@ await check("receipt-retention-reader-lease", async () => {
 await check("receipt-retention-reader-parked", async () => {
   const latch = run * 10 + 6
   const { record, reader } = await parkedReader(run * 10 + 5, latch, "")
-  const expired = await until("the record's deadline", () => deadlineCame(record))
+  const expired = await until("the record's deadline", () => deadlineCame(record), undefined, agentOwn(record))
   await until("two leases past the deadline, the record kept", async () => {
     const l = await looksOf(record, "finish")
     if (!l.known) throw new Error("the record was deleted though its reader was alive, parked")
     return Date.now() - expired >= 2 * 10_000 ? true : undefined
-  }, 180_000)
+  }, 180_000, agentOwn(record))
   await gatePost(latch, "open")
   const heard = await reader
   assert.equal(heard.status, 200, heard.text)
@@ -358,7 +365,7 @@ await check("receipt-retention-reader-parked", async () => {
 // released, and must answer within 60 s, a ceiling only, so a reader that waits for ever, or one Golem failed, fails)
 /** The inboxes whose deletion waits for a holder, as the main component's log "held-back" counts them (`/~held`). */
 const heldNow = async () => {
-  const r = await fetch(`${mainBase}/~held`, { method: "POST", signal: AbortSignal.timeout(60_000) })
+  const r = await fetch(`${mainBase}/~held`, { method: "POST", signal: ownSignal(60_000, routeOwn(`${mainBase}/~held`)) })
   const text = await r.text()
   assert.equal(r.status, 200, `~held: ${text.slice(0, 200)}`)
   return JSON.parse(text).held
@@ -377,23 +384,23 @@ await check("receipt-retention-reader-lapsed", async () => {
   // (held 15 s: time for the reader's next touch to queue behind the hold, and for the stall to begin, before the
   // inbox takes it; the invocation's end, sent meanwhile, queues behind that touch)
   execFileSync("golem", ["agent", "invoke", "-L", "--no-stream", "--trigger", record, "hold", "15000"], { stdio: "ignore", timeout: 60_000 })
-  await until("a look of the reader's under way, waiting on the held record", async () => (await pendingAt(record)) >= 1 ? true : undefined, 30_000)
+  await until("a look of the reader's under way, waiting on the held record", async () => (await pendingAt(record)) >= 1 ? true : undefined, 30_000, agentOwn(record))
   execFileSync("golem", ["agent", "interrupt", "-L", worker], { stdio: "ignore" })
   try {
     await openGate()
     let deadline
     if (deleting) {
       // (its deadline brought by its waker, then held back for its reader, which has not left)
-      await until("the record held back for its stalled reader", async () => (await heldNow()).includes(record) ? true : undefined, 120_000)
+      await until("the record held back for its stalled reader", async () => (await heldNow()).includes(record) ? true : undefined, 120_000, agentOwn(record))
       const expired = await looksOf(record, "expire")
       assert.ok(expired.known && expired.looks.length > 0, "the record was deleted with its reader stalled")
       deadline = expired.looks[0]
-    } else deadline = await until("the record's deadline", () => deadlineCame(record))
+    } else deadline = await until("the record's deadline", () => deadlineCame(record), undefined, agentOwn(record))
     // (stalled a lease past the deadline, `CALLER_LEASE`, 10 s: its last look, the touch held above, came before the
     // end, so before the deadline; a look of its own after this finds its lease lapsed)
     await sleepUntil(deadline + 10_000 + 1000)
   } finally { execFileSync("golem", ["agent", "resume", "-L", worker], { stdio: "ignore" }) }
-  const released = await fetch(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: await noteOf(`${note}-promise`) }), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(60_000) })
+  const released = await fetch(`${mainBase}/fn/releasepromise`, { method: "POST", body: JSON.stringify({ id: await noteOf(`${note}-promise`) }), headers: { "content-type": "application/json" }, signal: ownSignal(60_000, routeOwn(`${mainBase}/fn/releasepromise`)) })
   assert.equal(released.status, 200, `releasepromise: ${await released.text()}`)
   const heard = await Promise.race([reader, new Promise((r) => setTimeout(() => r({ status: 0, text: "no answer within 60 s of its release" }), 60_000))])
   if (heard.status !== 200) throw new Error(`${heard.text} (its stage: ${JSON.stringify(await noteOf(`${note}-stage`))})`)
@@ -401,7 +408,7 @@ await check("receipt-retention-reader-lapsed", async () => {
   assert.ok(/^1(,2)? failed: .*ReceiptNotFound/.test(text), `the reader stalled past its lease heard ${heard.text}, not ReceiptNotFound`)
   // (left by its reader, then, with deletion on, deleted after its last word: within 60 s)
   if (!skipUnlessDeleting("receipt-retention-reader-lapsed-gone")) {
-    await until("the record deleted, left by its reader", async () => (await looksOf(record, "expire")).known ? undefined : true, 60_000)
+    await until("the record deleted, left by its reader", async () => (await looksOf(record, "expire")).known ? undefined : true, 60_000, agentOwn(record))
     assert.ok(!(await heldNow()).includes(record), "the record is still counted as held back")
   } else await leftBy(record, "reader")
 })
@@ -416,11 +423,11 @@ await check("receipt-retention-reader-lapsed", async () => {
 // 3600b571 had it) and `router-lost-no-close` (no `leave`: the record is kept))
 await check("receipt-retention-router-lapsed", async () => {
   const g = run * 10 + 4
-  const sent = await fetch(`${mainBase}/gate/${gateKey(g)}/latched/receipts`, { method: "POST", headers: { "receipt-retention": "2000" }, signal: AbortSignal.timeout(60_000) })
+  const sent = await fetch(`${mainBase}/gate/${gateKey(g)}/latched/receipts`, { method: "POST", headers: { "receipt-retention": "2000" }, signal: ownSignal(60_000, routeOwn(`${mainBase}/gate/${gateKey(g)}/latched/receipts`)) })
   const receipt = JSON.parse(await sent.text())
   assert.equal(sent.status, 202, JSON.stringify(receipt))
   const record = `ShemInbox(${JSON.stringify(receipt.handle)})`
-  const res = await fetch(`${mainBase}/gate/${encodeURIComponent(receipt.actor.key)}/latched/receipts/${encodeURIComponent(receipt.handle)}`, { method: "POST", signal: AbortSignal.timeout(180_000) })
+  const res = await fetch(`${mainBase}/gate/${encodeURIComponent(receipt.actor.key)}/latched/receipts/${encodeURIComponent(receipt.handle)}`, { method: "POST", signal: ownSignal(180_000, routeOwn(`${mainBase}/gate/${encodeURIComponent(receipt.actor.key)}/latched/receipts/${encodeURIComponent(receipt.handle)}`)) })
   assert.equal(res.status, 200, `the router's re-attach: ${res.status}`)
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
   const got = []
@@ -451,7 +458,7 @@ await check("receipt-retention-router-lapsed", async () => {
     if (r.status === 404) return true
     notFailed(record, text)
     return undefined
-  }, 90_000)
+  }, 90_000, agentOwn(record))
 })
 
 // (an empty record: a look straight at a record's agent that finds no record (`attach`, `!x.kept`: a handle never
@@ -562,7 +569,7 @@ await check("receipt-retention-empty-record", async () => {
       const m = await metaOf(record)
       if (m === undefined) throw new Error(`${record} deleted on its first looker's leave, ${n - 1} other looker(s) not left`)
       return String(m.status).toLowerCase() === "idle" && Number(m.pendingInvocationCount ?? m.metadata?.pendingInvocationCount ?? 0) === 0 && (await leaveStarted(record)) ? true : undefined
-    }, 60_000)
+    }, 60_000, agentOwn(record))
     assert.ok(await known(record), `${record} deleted on its first looker's leave`)
     // (the others leave, their agents then deleted by this script (throwaway agents): with deletion on, the record gone,
     // never Failed)
@@ -578,7 +585,7 @@ await check("receipt-retention-empty-record", async () => {
       await gone([handle], `the empty record, left by its ${n} lookers`)
       console.log(`# receipt-retention-empty-record-reclaimed: ${n} lookers at once, the empty record reclaimed`)
     } else {
-      await until(`every leave handled by ${record}`, async () => (await looksIn(component, record, "leave")).looks.length >= n ? true : undefined, 60_000)
+      await until(`every leave handled by ${record}`, async () => (await looksIn(component, record, "leave")).looks.length >= n ? true : undefined, 60_000, agentOwn(record))
       assert.ok(await known(record), `${record} deleted, its deletion off`)
     }
   }

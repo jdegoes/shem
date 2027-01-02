@@ -15,6 +15,10 @@
 // `not ok - <name>: ...`; exits non-zero on a failure. Every request and process bounded.
 import { need } from "./env.mjs"
 import { execFile } from "node:child_process"
+import { followLog, ownSignal } from "./creations.mjs"
+import { routeOwn } from "./route-own.mjs"
+// (router requests bounded net of Golem's creation of their own agents: ticket 494, scripts/route-own.mjs)
+followLog()
 
 const run = process.argv[2] ?? String(Date.now())
 const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
@@ -32,7 +36,7 @@ const agentOf = (key) => `ShemTurnonce("${key.replace(/"/g, '\\"')}")`
 const path = (key, method) => `${base}/turnonce/${encodeURIComponent(key)}/${method}`
 const post = async (url, headers = {}, bound = 60_000) => {
   const began = Date.now()
-  const r = await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(bound) })
+  const r = await fetch(url, { method: "POST", headers, signal: ownSignal(bound, routeOwn(url)) })
   return { status: r.status, text: await r.text(), ms: Date.now() - began }
 }
 /** Whether `agent`'s status, through the router's host, reads Running before `until` (`golem agent get`). */
