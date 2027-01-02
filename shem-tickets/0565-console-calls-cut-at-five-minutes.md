@@ -85,8 +85,14 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   programs pass `longFetch` from `shem/node`. So the move this plan
   names probably imports from `shem/node`, not `shem/internal/fetch`;
   check that when 563 lands. The move waits on main-18's Bun longFetch
-  ticket (number pending), which adds Bun (`timeout: false`) to
-  `longFetch`.
+  ticket, 578, which adds Bun (`timeout: false`) to `longFetch`.
 - 2027-01-02: corrected. The entry above first named that ticket 577.
   That number is "cluster background reads off the loop" on main
   (5ccd9165d), and the Bun ticket has no number on main yet.
+- 2027-01-02: the Bun longFetch ticket is 578 (main-18, branch
+  `agent-a19f/ticket-578` at 18c24acf0, decision 1188). It lands after
+  563. It has fast cases BN1 to BN3 (a `bun -e` probe with an injected
+  fetch) and a properties case, BP1. Under Bun, a body silent for 310 s
+  came through `longFetch` whole at 310.0 s, where plain fetch ended
+  with `TimeoutError` at 300.0 s. This ticket's and 559's move to
+  `longFetch`, probably from `shem/node`, waits on 578 landing.
