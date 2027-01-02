@@ -74,14 +74,24 @@ pre-existing, so it holds neither 604 nor 605.
   that check.
 - Document both variables in the Golem README, the guide and the
   website's Golem page.
+- The other providers, under decision 391: Cluster and Cloudflare gate
+  their test hooks the same way, each by a variable named as a test
+  setting that tracing or any other flag does not turn on (Cluster's
+  `SHEM_CLUSTER_PROBE_STARVE_FOR_TESTING` is one). Any of their hooks
+  that rides on another flag is moved in this ticket, with the same
+  fail-first and a mutant.
 
 ## Done when
 
 - No `x-shem-test-*` hook, and no other test-only branch, is read
   under the trace variable alone, with the check and its mutant.
 - The test app and the docs name the test variable.
+- No Cluster or Cloudflare test hook is read under a flag other than
+  its provider's test variable.
 
 ## Log
 
 - 2027-01-02: filed by agent-a19f from the coordinator's review of
   604's busy hook. Taken after 605.
+- 2027-01-02: scope widened to Cluster's and Cloudflare's test hooks
+  (decision 391), on the coordinator's word.
