@@ -1,6 +1,6 @@
 ---
 id: 599
-title: "Console: a spent events stream is never asked again, by a refresh or in time"
+title: "Console: a spent events stream is never asked again in time"
 state: open
 kind: bug
 area: [console, web, tui]
@@ -37,9 +37,10 @@ yet shown on main.
   one attempt each, with no key pressed. A console left open on a
   dashboard through a brief outage comes back by itself. The header
   says so: "lost · retrying every 60 s".
-- A refresh the user asks for (R in the terminal, the page's refresh in
-  the web console) asks a spent stream at once, and the cadence starts
-  again from then.
+- A refresh the user asks for already asks a spent stream at once,
+  from ticket 575 (its client-side park and `tracked.refresh()`). The
+  cadence is a second wake of that same park, a timer, and a refresh
+  starts the cadence again from then.
 - While an attempt is in flight, the chip reads "reconnecting". Then it
   reads "connected", or "lost · retrying every 60 s" again with the new
   reason.
@@ -59,12 +60,10 @@ yet shown on main.
     one `?events` request goes out per cadence, over several cadences;
   - a unit case: after a refresh, the stub is asked at once, and the
     next cadence attempt comes 60 s after the refresh;
-  - a terminal integration case (R) and a web walk (the page's
-    refresh) over 560's garbled stub, where after the stub answers
-    properly, the chip reads "● connected".
+  - a web walk over 560's garbled stub where, once the stub answers
+    properly, the chip reads "● connected" within one cadence with no
+    key pressed.
   Each fails on main.
-- A refresh while the stream isn't spent asks nothing more; a unit case
-  counts the asks.
 - The header's copy "lost · retrying every 60 s" is in both hosts,
   within the header's width rules (ticket 560).
 - The Shem guide and the website's console guide say what a lost
@@ -84,3 +83,8 @@ yet shown on main.
   open overnight recovers by itself. Its header says "lost · retrying
   every 60 s", and 580's proof-of-life rule decides when it's back.
   Now planned after 575 and 580.
+- 2027-01-02: narrowed. The refresh part moved into ticket 575, which
+  needs it. 575's `tui/host.test.ts:206` (a dropped connection
+  resumes on R) can't pass without it: a first ask refused while Shem
+  is down is spent at once, like the garbled case. This ticket keeps
+  the 60 s cadence, as a timer wake on 575's park.
