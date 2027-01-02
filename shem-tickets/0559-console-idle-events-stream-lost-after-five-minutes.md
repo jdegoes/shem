@@ -231,3 +231,7 @@ Set by the coordinator before the work starts:
   number on main is pending (decision 917).
 - 2027-01-02: the Bun longFetch ticket is 581, filed on main first at
   e87d36a2f. Its fix lands after 563.
+- 2027-01-02: Shem 563 landed at 24ef3872d (decision 1187). `Http.provider`
+  keeps the runtime's `fetch`, and Node programs pass `longFetch` from
+  the new entry `shem/node`, so that is the import path for the move.
+  The move waits on 581.

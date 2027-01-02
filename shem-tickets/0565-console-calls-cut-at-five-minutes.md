@@ -103,3 +103,8 @@ limit of Node's ends it. Requests with a bound of their own keep it.
 - 2027-01-02: the Bun longFetch ticket is 581, filed on main first at
   e87d36a2f. Its fix lands after 563, and this ticket's move waits on
   it.
+- 2027-01-02: Shem 563 landed at 24ef3872d (decision 1187). `Http.provider`
+  keeps the runtime's `fetch`, and Node programs pass `longFetch` from
+  the new entry `shem/node`, so that is the import path for the move.
+  The console web feed and the terminal client are Node and Bun
+  programs, so they import from `shem/node` too. The move waits on 581.
