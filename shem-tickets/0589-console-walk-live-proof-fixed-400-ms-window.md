@@ -7,7 +7,7 @@ area: [console, test, web]
 assignee: console agent (console-live-proof-589)
 created: 2027-01-02
 updated: 2027-01-02
-decisions: [1295]
+decisions: [1295, 1298]
 resolution: fixed
 closed_by: console-live-proof-589
 ---
@@ -254,3 +254,25 @@ and the check would quietly stop covering exactly them.
   others). Neither leave plant waited on any browser: their
   navigations finished inside the click's own settle, so the plants
   pin that a navigation near a click breaks nothing, not the wait.
+- 2027-01-02: follow-up, from CI on 5a42f5f0 (run 53270300205). The
+  case "a click that asks for no navigation" failed on both Intel
+  jobs with its fixed 100 ms:
+  - Intel Firefox (job 164972165869): one no-navigation step took
+    115 ms, `expected [ 115.43229800008703 ] to deeply equal []`;
+  - Intel WebKit (job 164972165763): 5 over 100 ms, the first at
+    152.9 ms.
+
+  A fixed wall-clock bound on a slow runner is the wrong assertion.
+  The case means that no wait happened. Each navigation step now
+  records its reads of the page and its waits. The case asserts that
+  every step the page asked no navigation of made at most one read
+  and no wait (decision 1298). Its times are printed, not judged: the
+  case's `[walk] navigation steps with none` line, and the slowest in
+  each walk's `[walk]` line.
+- 2027-01-02: fail-first, under the suite lock, with
+  `$SHEM_CONSOLE_PLANT_NONE_WAIT=1`, a 10 ms in-page wait planted in
+  the no-navigation path. The case failed: `a step the page asked no
+  navigation of waited: expected [ '0 reads, 1 waits', …(15) ]`. A
+  first plant waited on quiet, which never ends on about:blank, so it
+  failed by the step's bound instead and was replaced. Without the
+  plant the case passed 3 of 3 on Chromium and 3 of 3 on Firefox.

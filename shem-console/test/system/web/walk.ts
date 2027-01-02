@@ -401,7 +401,7 @@ export interface Walk {
   readonly probePages: () => number
   /** Ticket 589: the probe's navigation step's times so far, in ms: `waited` where the page had asked to leave, `none`
    *  where it had not (one read each). */
-  readonly navigationSteps: () => { readonly waited: ReadonlyArray<number>; readonly none: ReadonlyArray<number> }
+  readonly navigationSteps: () => { readonly waited: ReadonlyArray<number>; readonly none: ReadonlyArray<{ readonly ms: number; readonly reads: number; readonly waits: number }> }
   /** The page's state as the assertions read it. */
   readonly state: () => Promise<PageState>
   /** Runs axe on the page as it is now; fails on a serious or critical violation. */
@@ -475,7 +475,9 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
 
   let loads = 0, sent = 0, keys = 0, secondLooks = 0, notJudgedCount = 0, secondLookMs = 0, leaves = 0
   // (ticket 589: the navigation step's times, for a probe whose page asked to leave and for one whose page did not)
-  const left_: Array<number> = [], stayed: Array<number> = []
+  // (ticket 589's follow-up: each navigation step that asked for none, by what it did: its reads of the page and its
+  //  waits, and its time, which is printed, never judged)
+  const left_: Array<number> = [], stayed: Array<{ readonly ms: number; readonly reads: number; readonly waits: number }> = []
   context.on("request", (r) => { if (r.method() !== "GET" && r.method() !== "HEAD") sent++ })
   // (ticket 549: a control a fresh load of the address does not draw, a dialog's, is remembered with what that load
   //  depends on: the address, the writes sent from any page of the walk, localStorage and the cookie, which the probe
@@ -503,17 +505,25 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   //  It is one read when the page asked for none: it never waits toward WAIT_MS for a load that will not come)
   const left = (probe: Page) => step("the dead-control probe's click's navigation", async () => {
     const t0 = performance.now()
+    let reads = 0, waits = 0
+    const read = <A>(f: () => Promise<A>) => { reads++; return f() }, wait = <A>(f: () => Promise<A>) => { waits++; return f() }
+    const none = async () => {
+      // (`$SHEM_CONSOLE_PLANT_NONE_WAIT=1`, ticket 589's follow-up: the step waits where the page asked for no
+      //  navigation, as a regression would, for walk.walk.ts's case to fail on)
+      if (process.env.SHEM_CONSOLE_PLANT_NONE_WAIT === "1") await wait(() => probe.evaluate(() => new Promise<void>((go) => setTimeout(go, 10))))
+      stayed.push({ ms: performance.now() - t0, reads, waits })
+    }
     // (a page just opened has had no click; on Firefox a read of it can fail, which reads as leaving below)
-    if (probe.url() === "about:blank") { stayed.push(performance.now() - t0); return }
-    const leaving = await probe.evaluate(() => (window as unknown as { __walkBusy?: { leaving: boolean } }).__walkBusy?.leaving === true)
+    if (probe.url() === "about:blank") return none()
+    const leaving = await read(() => probe.evaluate(() => (window as unknown as { __walkBusy?: { leaving: boolean } }).__walkBusy?.leaving === true))
       .catch((e: unknown) => { const m = e instanceof Error ? e.message : String(e); if (isLeavingError(m)) return true; throw e })
-    if (!leaving) { stayed.push(performance.now() - t0); return }
+    if (!leaving) return none()
     leaves++
-    await probe.waitForFunction(() => {
+    await wait(() => probe.waitForFunction(() => {
       const b = (window as unknown as { __walkBusy?: { leaving: boolean } }).__walkBusy
       return b !== undefined && !b.leaving && document.readyState === "complete"
-    }, undefined, { timeout: WAIT_MS, polling: 50 })
-    await quiet(probe)
+    }, undefined, { timeout: WAIT_MS, polling: 50 }))
+    await wait(() => quiet(probe))
     left_.push(performance.now() - t0)
   }, probe, WAIT_MS)
   const load = async (probe: Page) => {
@@ -658,7 +668,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
       // (ticket 572: each walk's probe loads and pages against its keys and its time, so a walk's probe cost is read
       //  from any run's log)
       // (`$SHEM_CONSOLE_WALK_PROBES`: a file each case's line is appended to, as vitest keeps a passed test's log quiet)
-      const line = `[walk] probe loads ${loads}, probe pages ${probePages}, keys ${keys}, second looks ${secondLooks} (${Math.round(secondLookMs)} ms), not judged ${notJudgedCount}, clicks' navigations waited ${leaves} (${Math.round(left_.reduce((a, b) => a + b, 0))} ms), steps over 100 ms with none ${stayed.filter((ms) => ms > 100).length}, ${Math.round(performance.now() - began)} ms: ${basename(expect.getState().testPath ?? "walk")} > ${expect.getState().currentTestName ?? "(hook)"}`
+      const line = `[walk] probe loads ${loads}, probe pages ${probePages}, keys ${keys}, second looks ${secondLooks} (${Math.round(secondLookMs)} ms), not judged ${notJudgedCount}, clicks' navigations waited ${leaves} (${Math.round(left_.reduce((a, b) => a + b, 0))} ms), steps over 100 ms with none ${stayed.filter((s) => s.ms > 100).length} (slowest ${Math.round(Math.max(0, ...stayed.map((s) => s.ms)))} ms), ${Math.round(performance.now() - began)} ms: ${basename(expect.getState().testPath ?? "walk")} > ${expect.getState().currentTestName ?? "(hook)"}`
       console.log(line)
       if (process.env.SHEM_CONSOLE_WALK_PROBES) appendFileSync(process.env.SHEM_CONSOLE_WALK_PROBES, `${line}\n`)
       if (artifacts !== undefined) {

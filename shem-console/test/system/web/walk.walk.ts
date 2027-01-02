@@ -194,15 +194,18 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     assert.strictEqual(await failureOf(plant, ["j", "k", "j"]), undefined)
   }, 180_000)
 
-  it("a click that asks for no navigation: the probe's navigation step is one read, under 100 ms (#589)", async () => {
+  it("a click that asks for no navigation: the probe's navigation step is at most one read, and waits for nothing (#589)", async () => {
     const walk = await startWalk({ servers })
     try {
       await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
       await walk.press("j")
-      // (the test app's links navigate, and their steps wait; every other step is one read)
+      // (the test app's links navigate, and their steps wait; every other step is one read, or none on a page just
+      //  opened. Its time is printed, not judged: a fixed 100 ms failed on CI's Intel Firefox at 115 ms, a slow read
+      //  and no wait, run 53270300205)
       const { none } = walk.navigationSteps()
       assert.isAbove(none.length, 0)
-      assert.deepStrictEqual(none.filter((ms) => ms >= 100), [])
+      console.log(`[walk] navigation steps with none: ${none.length}, slowest ${Math.round(Math.max(...none.map((s) => s.ms)))} ms`)
+      assert.deepStrictEqual(none.filter((s) => s.waits > 0 || s.reads > 1).map((s) => `${s.reads} reads, ${s.waits} waits`), [], "a step the page asked no navigation of waited")
     } finally { await walk.close() }
   }, 120_000)
 
