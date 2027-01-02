@@ -74,6 +74,22 @@ So this ticket starts on `longFetch` directly, not on 559's helper:
   It also asserts that `src/shared/streams.ts` is gone. So a regression
   shows on every push, not only in the 300 s properties case. It fails
   on main.
+- The browser never gets Node's fetch, enforced by tests, not by
+  convention:
+  - `package-boundary.test.ts` already lets `src/core` import only
+    `effect` and its own files, so `shem/node`, `shem/internal/fetch`
+    and `undici` are rejected there today. Its case names those three
+    in its message, and a planted violation (a core-like file that
+    imports `shem/node`) fails it.
+  - A unit case builds the page's bundle with `src/web/server.ts`'s
+    `bundle()`, which is exactly what the browser loads, and asserts
+    that it doesn't contain `undici`, as `shem-cloudflare`'s
+    `no-undici.mjs` does for Workers. Its control bundles a planted
+    entry that imports `shem/node` and finds `undici`, so the search
+    isn't vacuous.
+  - `src/shared` is the hosts' Node processes' (`literals.test.ts`), not
+    the browser's, so it may import `shem/node`. The bundle check
+    covers any `src/web` file the page reaches.
 - Both pass after the fix, and a closed connection is still reported.
 - Unit, integration, web, tui and parity pass through the runner
   (`--changed origin/main`), then `--properties --changed origin/main`.
@@ -126,3 +142,9 @@ So this ticket starts on `longFetch` directly, not on 559's helper:
   and removes `src/shared/streams.ts`. The fast unit case now goes
   through the `longFetchOver` seam. `src/core` takes its `fetch`
   from its host, since the browser runs it too.
+- 2027-01-02: the coordinator asked for the host-injected `fetch` to be
+  a rule a test enforces. Done when now has the boundary case with a
+  planted violation, and a bundle check for `undici` with a control.
+  The lead narrowed "src/core and src/shared" to what the browser
+  reaches: `src/shared` is Node-only, and the browser's part of
+  `src/web` is covered through the bundle.
