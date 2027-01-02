@@ -148,6 +148,9 @@ if part setup; then
   # an outside retry's invocation key derived from its idempotency key, its inbox fresh (the `key-not-derived` and
   # `inbox-from-key` mutants)
   node scripts/outside-check.mjs --mutants || exit 1
+  # rerun-turn-cut-once cuts a turn once its agent's oplog shows the turn's `deliver` running, not on the status alone,
+  # which was `Running` while Golem initialized the agent (ticket 495; the `status-only` and other mutants)
+  node scripts/turn-running-check.mjs --mutants || exit 1
   # the test scripts name nothing undefined, and no failed request of test.sh's ends its run early (ticket 32's first
   # server run: the `pool-count-kept` and `curl-fatal` mutants)
   node scripts/scripts-check.mjs --mutants || exit 1

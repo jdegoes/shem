@@ -2,7 +2,9 @@
 // law on Golem. Golem has no Shem store write a turn could be refused by (an actor's state is its agent's, kept by
 // Golem's oplog); what cuts a turn short there is Golem's, and Golem retries the invocation. The check cuts an actor's
 // turn (`turnonce.bump`, src/app.ts: it spins about 3 s with no host call in its first turn of an instance, then counts
-// one) while it computes: its agent is interrupted (`golem agent interrupt`) once seen running, and resumed 2 s later.
+// one) while it computes: its agent is interrupted (`golem agent interrupt`) once its turn is seen running (its
+// status `Running` and its oplog's `deliver` started, not finished: scripts/turn-running.mjs; the status alone was
+// also `Running` while Golem initialized the agent, before the turn, ticket 495), and resumed 2 s later.
 // Golem recovers the agent from its oplog and runs the turn again. The caller, over the router, must hear 1 (one run),
 // a later `count` must be 1 (the state applied once), and the agent's oplog must hold an `Interrupted` and a `Resumed`
 // entry made during the cut, inside one invocation of it (a `deliver` begun before the cut and finished after it).
@@ -16,6 +18,8 @@
 import { need } from "./env.mjs"
 import { execFile, execFileSync } from "node:child_process"
 import { items } from "./oplog-items.mjs"
+import { turnRunning } from "./turn-running.mjs"
+import { followLog, ownOf, untilOwn } from "./creations.mjs"
 import { agentGone } from "../src/oplog-page.ts"
 
 const run = process.argv[2] ?? String(Date.now())
@@ -46,14 +50,18 @@ const oplog = async (name) => {
     from = j.next.nextOplogIndex
   }
 }
-/** Whether `agent` is seen running (its status through the REST API, looked at every 50 ms) before `until`. */
-const seenRunning = async (agent, until) => {
-  for (; Date.now() < until; await sleep(50)) {
-    const m = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) })
-    if (m.status === 200 && (await m.json()).status === "Running") return true
-  }
-  return false
-}
+// (the server's log followed from the start, for the cut's wait: scripts/creations.mjs)
+followLog()
+/** Whether `agent`'s turn is seen running (its status through the REST API and its oplog, looked at every 50 ms:
+ *  turn-running.mjs), judged by progress (ticket 495's live row, 2027-01-01: at load 21 to 56 the cut agent's creation
+ *  outran the control's whole turn): given up only once the request `url`'s own agents, its router and `agent`, have
+ *  logged nothing for `bound` ms (scripts/creations.mjs's `untilOwn`). */
+const seenRunning = (agent, url, bound) => untilOwn(`${agent}'s turn seen running`, async () => {
+  const m = await fetch(`${api}/v1/components/${main}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) })
+  if (m.status !== 200) { await m.text(); return undefined }
+  const { status } = await m.json()
+  return status === "Running" && turnRunning(status, (await oplog(agent)) ?? []) ? true : undefined
+}, bound, ownOf(url, new RegExp(`^${agent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)), 50).then(() => ({ ok: true }), (e) => ({ ok: false, why: String(e?.message ?? e) }))
 const keyOf = (which) => `arg:{"run":"${run}-${which}"}`
 const agentOf = (key) => `ShemTurnonce("${key.replace(/"/g, '\\"')}")`
 /** A method of `turnonce` over the router: its status, its answer (a number), and how long it took. */
@@ -82,7 +90,7 @@ await check("rerun-turn-cut-once", async () => {
   const key = keyOf("cut"), agent = agentOf(key)
   const answer = call(key, "bump", bound).catch((e) => ({ status: 0, value: NaN, text: String(e?.message ?? e), ms: bound }))
   // (cut while it computes: seen running within the control's time, interrupted, resumed after the cut)
-  const running = await seenRunning(agent, Date.now() + t0)
+  const running = await seenRunning(agent, `${base}/turnonce/${encodeURIComponent(key)}/bump`, t0)
   const began = Date.now()
   const i = await cli(["agent", "interrupt", ...where, agent])
   await sleep(CUT)
@@ -91,7 +99,7 @@ await check("rerun-turn-cut-once", async () => {
   const ended = Date.now()
   const got = await answer
   const wrong = []
-  if (!running) wrong.push(`${agent} was never seen running (in its spin) within ${t0} ms`)
+  if (!running.ok) wrong.push(`${agent}'s turn was never seen running (in its spin: its deliver started, not finished): ${running.why}`)
   if (!i.ok || !resumed) wrong.push(`interrupt ${i.ok}, resume ${resumed}: ${(i.text + r.text).slice(-300)}`)
   // (one run heard)
   if (got.status !== 200 || got.value !== 1) wrong.push(`its caller heard ${got.status} ${got.text.slice(0, 200)} (within ${bound} ms), not one run's 1`)

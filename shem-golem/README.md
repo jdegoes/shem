@@ -5384,7 +5384,12 @@ for up to 5 s, and fails by name only past that (decision 686).
   its agent's, kept in its oplog, and Golem retries an invocation cut
   short. `scripts/rerun-turn.mjs` (in `test.sh`) interrupts an actor's
   turn while it computes (`turnonce.bump`, which spins in its first turn of
-  an instance) and resumes it 2 s later: its caller over the router hears
+  an instance) and resumes it 2 s later. It cuts once the turn is seen
+  running: the agent `Running` and its oplog's `deliver` started, not
+  finished (`scripts/turn-running.mjs`, checked with its mutants by
+  `turn-running-check.mjs`). The status alone is also `Running` while
+  Golem initializes the agent, and an interrupt then finds it idle and
+  records nothing (ticket 495). Its caller over the router hears
   1, a later `count` is 1, and the agent's oplog holds an `Interrupted`
   and a `Resumed` entry made during the cut, inside one invocation. Its
   bound is measured beside it: three times an uncut control turn of a
