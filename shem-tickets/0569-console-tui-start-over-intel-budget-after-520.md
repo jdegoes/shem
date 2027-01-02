@@ -1,15 +1,15 @@
 ---
 id: 569
 title: "Console tests: the TUI's median start is over its 2 500 ms Intel budget once"
-state: in-progress
+state: closed
 kind: bug
 area: [console, tui, tests, ci]
 assignee: console agent (console-start-569)
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
-resolution: null
-closed_by: null
+resolution: runner noise
+closed_by: console-close-569
 ---
 
 ## Problem
@@ -138,3 +138,9 @@ adds at start is found and named, not absorbed into a wider budget.
   2413, 2117, 1978, 1970 ms (median 1978)`, under the 2 500 ms budget.
   Phases: first byte median 1683, header 1974, first row 1978 ms. The
   three Intel medians are 1858, 2234 and 1978 ms.
+- 2027-01-02: closed as runner noise, per Done when: 520 left the
+  start's request chain unchanged (6 round trips, longest chain 3, on
+  main and on `a1cfbc215^`), its phases are the same locally (median
+  365 against 371 ms), and the next three Console runs' Intel medians,
+  1858, 2234 and 1978 ms, are under the 2 500 ms budget. The budget
+  stands; no decision for John.
