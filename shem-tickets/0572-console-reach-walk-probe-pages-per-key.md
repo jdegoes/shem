@@ -48,6 +48,19 @@ A walk probes with a fresh load only when what a load would draw may
 have changed. The number of probe pages per case is bounded, and the
 bound is asserted, as 549's fail-first does for the dialog.
 
+## Plan for step 2
+
+If the counts stay high with 549's cache, this is the candidate, set by
+the coordinator. A control's reachability from a fresh load changes
+only when the set of controls drawn changes, or when something the
+load depends on changes. So the whole probe is keyed on a fingerprint
+of the drawn controls (their names and roles) plus 549's load key, and
+it's skipped when neither has changed. A `j` or `k` move within a list
+changes neither, which could take the probes from one per key to one
+per screen. Planted cases keep showing that a newly drawn dead
+control is still caught, and so is one that a changed load key makes
+dead.
+
 ## Done when
 
 - Measured first, on main with 549's cost commit: the probe pages per
@@ -81,3 +94,5 @@ bound is asserted, as 549's fail-first does for the dialog.
   That's about four probe pages per key, at roughly 1.8 s each on
   that runner. So this ticket covers every walk's probe pages, not
   only reach.walk's, and its measurement step counts both walks.
+- 2027-01-02: the "Plan for step 2" was added by the console lead from
+  the coordinator's suggestion.
