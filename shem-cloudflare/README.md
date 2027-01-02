@@ -716,6 +716,13 @@ and answers once the answer changes, or after 1 s. Run alone, no test
 file leaves more than about 200 ports in TIME_WAIT at once, most a few
 dozen (the property files that start a Miniflare for each case still
 leave one for each connection open when a runtime is disposed).
+Workerd closes a kept-open connection once it has been idle 5 s. After
+a stall of its thread (a busy isolate, a loaded machine) that timer
+fires before workerd reads a request already written on the
+connection, which then ends unanswered. `send` sends such a request
+again when it is idempotent: a GET or HEAD, or one carrying its own
+idempotency key. An unkeyed write, or a request on a connection never
+answered on, is not sent again (`test/send-check.mjs`, ticket 540).
 
 The tests that cut a runtime off and start another over its storage do
 so on what an object has stored, not at fixed times

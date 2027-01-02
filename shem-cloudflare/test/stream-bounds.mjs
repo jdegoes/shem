@@ -72,6 +72,9 @@ const hosted = host({ actors: [ticker], functions: Layer.mergeAll(many, sized) }
 const objects = (globalThis.__objectsSb ??= new Map())
 const handles = (globalThis.__handlesSb ??= new Map())
 const refused = (globalThis.__refusedSb ??= new Map())
+// (the refusals' idempotency keys seen: a second delivery of one, sent again over a connection workerd closed unread,
+// test/send.mjs, is answered without setting its refusal again)
+const refuseKeys = (globalThis.__refuseKeysSb ??= new Set())
 // (the clock moved on by \`skew\` ms, as the time a caller stays away)
 const realNow = Date.now.bind(Date)
 const clock = (globalThis.__clockSb ??= { skew: 0 })
@@ -122,7 +125,9 @@ export default withLongPoll({
     if (url.pathname === "/runs") return new Response(JSON.stringify(globalThis.__runsSb ?? []))
     if (url.pathname === "/trace") return new Response(JSON.stringify({ trace, handles: [...handles] }))
     if (url.pathname.startsWith("/skew/")) { clock.skew = Number(url.pathname.slice("/skew/".length)); return new Response("skewed") }
-    if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); refused.set(id, Date.now() + Number(ms)); note({ ev: "refuse", handle: [...handles].find(([, i]) => i === id)?.[0] }); return new Response("refused") }
+    if (url.pathname.startsWith("/refuse/")) { const [id, ms] = url.pathname.slice("/refuse/".length).split("/"); const key = request.headers.get("idempotency-key"); if (key !== null && refuseKeys.has(key)) return new Response("refused"); if (key !== null) refuseKeys.add(key); refused.set(id, Date.now() + Number(ms)); note({ ev: "refuse", handle: [...handles].find(([, i]) => i === id)?.[0] }); return new Response("refused") }
+    // (how long object \`id\`'s reconnects are refused from now, in ms, or none: SB-CF8)
+    if (url.pathname.startsWith("/refusal/")) return new Response(String((refused.get(url.pathname.slice("/refusal/".length)) ?? Date.now()) - Date.now()))
     if (url.pathname.startsWith("/evictfn/")) { try { await toObject(env, url.pathname.slice("/evictfn/".length), "/evict") } catch {} return new Response("evicted") }
     if (url.pathname.startsWith("/held/")) { const id = url.pathname.slice("/held/".length); return objects.has(id) ? toObject(env, id, "/held") : Response.json({ count: 0, chars: 0 }) }
     if (url.pathname.startsWith("/fnkeys/")) return toObject(env, url.pathname.slice("/fnkeys/".length), "/keys")
@@ -152,29 +157,36 @@ const report = (name, e) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 // (the whole answer, its body too, within `ms`, or a failure: a body that hangs fails its check, never the run; over a
 // connection kept open, and within a wait's look a long poll: test/long-poll.mjs)
-const post = async (path, body = "", ms = 10000) => {
+// (a read goes as a GET, `read`: send sends it again if workerd closed its kept-open connection unread, ticket 540;
+// a write as a POST, sent once unless it carries its own idempotency key)
+const post = async (path, body = "", ms = 10000, headers = {}) => ask(path, { method: "POST", body, headers }, ms)
+const read = async (path, ms = 10000) => ask(path, { method: "GET" }, ms)
+const ask = async (path, init, ms) => {
   let timer
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no whole answer to ${path} in ${ms / 1000} s`)), ms) })
   const answer = (async () => {
-    const r = await dispatch(mf, `http://shem${path}`, { method: "POST", body, signal: AbortSignal.timeout(ms) })
+    const r = await dispatch(mf, `http://shem${path}`, { ...init, signal: AbortSignal.timeout(ms) })
     return { status: r.status, text: await r.text() }
   })()
   answer.catch(() => {})
   try { return await Promise.race([answer, late]) } finally { clearTimeout(timer) }
 }
+/** A refusal of object `id`'s reconnects for `ms`, carrying its own idempotency key: harmless to deliver twice. */
+let refusals = 0
+const refuse = (id, ms) => post(`/refuse/${id}/${ms}`, "", 10000, { "idempotency-key": `refuse-${process.pid}-${++refusals}` })
 /** The most `probe` reports while `work` runs, polled every `ms`. */
 const peakWhile = async (work, probe, ms = 25) => {
   let peak = { count: 0, chars: 0 }, running = true
   const polling = (async () => { while (running) { try { const p = await probe(); peak = { count: Math.max(peak.count, p.count), chars: Math.max(peak.chars, p.chars) } } catch {} await sleep(ms) } })()
   try { return { result: await work, peak } } finally { running = false; await polling }
 }
-const held = async (id) => JSON.parse((await post(`/held/${id}`)).text)
+const held = async (id) => JSON.parse((await read(`/held/${id}`)).text)
 // (once call `id`'s first run has begun: what follows cuts off a caller whose call is running, not one still on its way
 // to its object; a fixed 300 ms after the post was not enough beside a full test-all run on 2026-12-15, whose SB-CF3 cut
 // the caller off before its run began, so the call ran once and `/runs` held one run, not two)
 const begun = async (id) => {
   const by = Date.now() + 30000
-  while (!JSON.parse((await post("/runs")).text).some((r) => r.id === id)) {
+  while (!JSON.parse((await read("/runs")).text).some((r) => r.id === id)) {
     if (Date.now() > by) throw new Error(`call ${id}'s run had not begun 30 s after it was posted`)
     await sleep(25)
   }
@@ -183,6 +195,18 @@ const saved = console.error
 try {
   console.error = () => {}
   const checks = [
+    ["SB-CF8 a refusal delivered twice with one idempotency key, as send sends again a request whose connection workerd closed unread, is set once: the second delivery leaves it as the first set it", async () => {
+      // (the second delivery asks for a far longer refusal, so a second setting shows; then another key's refusal,
+      // the control that a delivery with a new key does set it)
+      const key = `refuse-twice-${process.pid}`
+      assert.equal((await post("/refuse/twice/20000", "", 10000, { "idempotency-key": key })).text, "refused")
+      assert.equal((await post("/refuse/twice/3600000", "", 10000, { "idempotency-key": key })).text, "refused")
+      const once = Number((await read("/refusal/twice")).text)
+      assert.ok(once > 0 && once <= 20000, `a second delivery of the refusal's key set it again: refused for ${once} ms more, not at most 20000`)
+      assert.equal((await post("/refuse/twice/3600000", "", 10000, { "idempotency-key": `${key}-new` })).text, "refused")
+      const again = Number((await read("/refusal/twice")).text)
+      assert.ok(again > 20000, `the control: a refusal with a new key did not set it (refused for ${again} ms more)`)
+    }],
     ["SB-CF1 a function's stream of 3,000 elements to a connected caller: the caller hears each once, in order, then the end, while the run holds at most a few acknowledgement batches (not all 3,000)", async () => {
       const { result, peak } = await peakWhile(post("/fn/manysb", JSON.stringify({ id: "long", count: 3000, size: 10, every: 20 }), 120000), () => held("long"))
       assert.equal(result.status, 200)
@@ -193,7 +217,7 @@ try {
       console.log(`  (the run held ${peak.count} element(s) at its peak)`)
       assert.ok(peak.count > 0 && peak.count <= 300, `the run held ${peak.count} element(s) at its peak`)
       await sleep(300)
-      const keys = JSON.parse((await post("/fnkeys/long")).text)
+      const keys = JSON.parse((await read("/fnkeys/long")).text)
       assert.deepEqual(keys.filter((k) => /^(cend|cexp|cout):/.test(k)), [], `kept after its caller took its end: ${JSON.stringify(keys)}`)
     }],
     ["SB-CF2 an actor's stream of 300 elements, one a turn, to a connected caller: each once, then the end, while the actor's object keeps at most a few acknowledgement batches of them, and nothing once the caller has its end", async () => {
@@ -210,7 +234,7 @@ try {
     ["SB-CF3 a caller cut off (its function object evicted, every reconnect refused for 15 s) while the call, run again, streams 12,000,000 characters: the run holds at most 8,000,000 and waits for room; the caller, back, hears every element once, then the end", async () => {
       const answer = post("/fn/manysb", JSON.stringify({ id: "cap", count: 120, size: 100000, every: 1, first: true }), 120000)
       await begun("cap")
-      assert.equal((await post("/refuse/cap/15000")).text, "refused")
+      assert.equal((await refuse("cap", 15000)).text, "refused")
       assert.equal((await post("/evictfn/cap")).text, "evicted")
       // (run again from the alarm about 10 s in, it streams while its caller is away)
       const { result, peak } = await peakWhile(answer, () => held("cap"), 100)
@@ -221,13 +245,13 @@ try {
       assert.equal(lines.length, 121, result.text.slice(-200))
       lines.slice(0, 120).forEach((l, i) => assert.equal(JSON.parse(l).element.slice(0, 8), String(i).padStart(8, "0"), `element ${i}`))
       assert.equal(lines[120], '{"result":120}')
-      const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "cap")
+      const runs = JSON.parse((await read("/runs")).text).filter((r) => r.id === "cap")
       assert.deepEqual(runs.map((r) => r.done), [false, true], "the call did not go on to its end")
     }],
     ["SB-CF5 an element longer than 8,000,000 characters, to a caller cut off: the run holds it alone and waits for room for the next; the caller, back, hears every element once, then the end", async () => {
       const answer = post("/fn/manysb", JSON.stringify({ id: "alone", count: 3, size: 9000000, every: 1, first: true }), 120000)
       await begun("alone")
-      assert.equal((await post("/refuse/alone/15000")).text, "refused")
+      assert.equal((await refuse("alone", 15000)).text, "refused")
       assert.equal((await post("/evictfn/alone")).text, "evicted")
       const { result, peak } = await peakWhile(answer, () => held("alone"), 100)
       assert.equal(peak.count, 1, `the run held ${peak.count} element(s) at its peak`)
@@ -249,7 +273,7 @@ try {
   // (a failing check's call, as the objects saw it: its events, its objects' alarms, evictions and lease checks, and its
   // lease's renewals and reads, by time from its opening)
   const traceOf = async (id) => {
-    const { trace: all, handles } = JSON.parse((await post("/trace")).text)
+    const { trace: all, handles } = JSON.parse((await read("/trace")).text)
     const handle = handles.find(([, i]) => i === id)?.[0]
     const open = all.find((e) => e.ev === "fncall" && e.handle === handle)
     if (open === undefined) return "  (no trace: its call was not seen opening)"
@@ -277,11 +301,11 @@ try {
   try {
     const answer = post("/fn/manysb", JSON.stringify({ id: "gone", count: 120, size: 100000, every: 1, first: true }), 120000)
     await begun("gone")
-    assert.equal((await post("/refuse/gone/3600000")).text, "refused")
+    assert.equal((await refuse("gone", 3600000)).text, "refused")
     assert.equal((await post("/evictfn/gone")).text, "evicted")
     // (the run again, about 10 s in, fills what it may hold and waits)
     await sleep(13000)
-    const waiting = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
+    const waiting = JSON.parse((await read("/runs")).text).filter((r) => r.id === "gone")
     assert.equal(waiting.length, 2, JSON.stringify(waiting))
     assert.ok(!waiting[1].done && waiting[1].yielded < 120, `the run did not wait for room: ${JSON.stringify(waiting[1])}`)
     assert.ok((await held("gone")).chars <= 8_000_000)
@@ -296,10 +320,10 @@ try {
     const deadline = Date.now() + 40_000
     for (const heard = newPoll(); ;) {
       // (each look a long poll, answered once what the object keeps changes)
-      if (!JSON.parse((await pollWith(heard, () => post("/fnkeys/gone"))).text).some((k) => k.startsWith("fcall:"))) break
+      if (!JSON.parse((await pollWith(heard, () => read("/fnkeys/gone"))).text).some((k) => k.startsWith("fcall:"))) break
       if (Date.now() > deadline) throw new Error("the call was never fenced")
     }
-    const runs = JSON.parse((await post("/runs")).text).filter((r) => r.id === "gone")
+    const runs = JSON.parse((await read("/runs")).text).filter((r) => r.id === "gone")
     assert.deepEqual(runs.map((r) => r.done), [false, false], `the run was not interrupted: ${JSON.stringify(runs)}`)
     assert.equal((await held("gone")).count, 0)
     report(release)
@@ -310,11 +334,11 @@ try {
     const answer = post("/fn/manysb", JSON.stringify({ id: "some", count: 1_000_000, size: 10, every: 1 }), 120000)
     // (its elements under way to the caller: the run has yielded more than the Worker passes on before its first)
     const deadline = Date.now() + 30_000
-    while (!JSON.parse((await post("/runs")).text).some((r) => r.id === "some" && r.yielded > 200)) {
+    while (!JSON.parse((await read("/runs")).text).some((r) => r.id === "some" && r.yielded > 200)) {
       if (Date.now() > deadline) throw new Error("the run yielded too little")
       await sleep(50)
     }
-    assert.equal((await post("/refuse/some/3600000")).text, "refused")
+    assert.equal((await refuse("some", 3600000)).text, "refused")
     assert.equal((await post("/evictfn/some")).text, "evicted")
     await sleep(2000)
     assert.equal((await post("/skew/1920000")).text, "skewed")

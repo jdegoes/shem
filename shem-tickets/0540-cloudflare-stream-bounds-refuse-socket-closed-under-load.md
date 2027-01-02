@@ -1,15 +1,15 @@
 ---
 id: 540
 title: "Cloudflare: stream-bounds' SB-CF3 and SB-CF5 lose their refuse request (socket closed) under load"
-state: open
+state: closed
 kind: bug
 area: [provider-cloudflare, tests]
-assignee: agent-a19f
+assignee: agent-a823
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -50,6 +50,95 @@ error in the test's own setup.
   provider field, `implementationOf`, which only `GET /<actor>?modes`
   reads.
 
+## Found: workerd closes the kept-open connection, unread
+
+Workerd closes it, not the front Worker or Miniflare's dispatcher.
+
+- `send` uses Node's `fetch`, which keeps its connections to workerd
+  open. Miniflare's dispatcher is not on that path, and the Worker
+  never saw the request.
+- Workerd's HTTP server (KJ's) closes a kept-open connection once no
+  request has come on it for 5 s, its pipeline timeout. When workerd's
+  thread stalls, that timer and a request written on the connection
+  meanwhile are both due when the thread goes on, and the timer fires
+  first. The connection closes with the request unread: "other side
+  closed", no byte of an answer.
+- In the failing run the stall was the isolate's own. SB-CF3 and SB-CF5
+  stream elements of 100,000 and 9,000,000 characters, and under core's
+  whole suite beside it their isolate ran about 5.6 s without a break.
+  The caller's lease renewals, every 1 s by `setInterval`, came first
+  at +6.60 s. Their first renewal came 45 ms after the close: the
+  isolate's overdue timers firing once the thread went on.
+
+Reproduced by order, with workerd stopped by its own PID (SIGSTOP, then
+SIGCONT) after a request was answered on a kept-open connection, and a
+second request written on it during the stop:
+
+| Idle before the stop | Stopped | Second request |
+| --- | --- | --- |
+| 100 ms | 4.5 s | answered |
+| 100 ms | 5.0 s | other side closed |
+| 100 ms | 6.0 s | other side closed |
+| 3.0 s | 2.5 s | other side closed |
+| 1.0 s | 4.5 s | other side closed |
+
+A busy isolate gives the same: a Worker's loop of about 9 s, the second
+request written 0.7 s after the first's answer, closed at the loop's end.
+
+Connections that workerd closes itself (`Connection: close`) are no
+way out: each of 300 such requests still left a port of this process in
+TIME_WAIT, as `dispatchFetch`'s do, where `send`'s kept-open ones
+left none.
+
+## Fix
+
+- `test/send.mjs`: an idempotent request whose kept-open connection
+  workerd closed unread is sent again. Idempotent means a GET or HEAD,
+  or a request carrying its own idempotency key, which the provider's
+  dedupe answers once (RFC 9110, 9.2.2). No byte of an answer does not
+  prove workerd never read the request, so an unkeyed write is never
+  sent again: it fails as before (the coordinator, 2027-01-01). The
+  close is "other side closed" on a socket that had read earlier
+  answers, with no byte of this one. Each resend
+  takes one such connection out of the pool. A connection never
+  answered on, or a streamed body, is not sent again: its close is the
+  request's failure. No bound is raised. `IDLE_CLOSE` (5 s, as measured)
+  and `resent` are exported for the check.
+- `test/send-check.mjs`:
+  - SC-1: a request written on a kept-open connection, workerd stopped
+    `IDLE_CLOSE` with it unread, is answered once workerd goes on, sent
+    again once. With `send` as on main it failed, "fetch failed (GET
+    /second, 5003 ms in: SocketError UND_ERR_SOCKET other side closed)".
+  - SC-2: a request workerd read on a new connection, workerd then
+    killed, is not sent again: it fails, "other side closed". With the
+    resend widened to any connection by hand, SC-2 failed
+    (ECONNREFUSED, a resend to no workerd).
+  - SC-3: an unkeyed POST in SC-1's order is not sent again: it fails,
+    "other side closed". With the resend made regardless of the
+    request by hand, SC-3 failed (the POST was answered).
+  - SC-4: the same POST carrying its own idempotency key is sent again
+    and answered.
+- `test/stream-bounds.mjs`: its refusals (`/refuse`, the request SB-CF3
+  and SB-CF5 lost) carry their own idempotency keys, and the test
+  Worker answers a key's second delivery without setting the refusal
+  again. That dedupe is what keeps a resent refusal harmless, so it has
+  a check and a mutant (the coordinator, 2027-01-01):
+  - SB-CF8: a refusal delivered twice with one key, the second asking
+    for an hour, is still refused for at most the first's 20 s. Its
+    control: a third delivery with a new key does set it again.
+  - `test/stream-bounds-mutants.mjs`, `refuse-dedupe-dropped`: the
+    Worker sets a refusal on every delivery. Caught by SB-CF8 alone, in
+    its words ("a second delivery of the refusal's key set it again").
+- `test/stream-bounds.mjs`'s reads (`/runs`, `/held`, `/trace`,
+  `/fnkeys`, `/refusal`) go as GETs, which `send` may resend. Ticket
+  522's sighting lost `begun`'s read of `/runs`, then a POST. Its writes
+  stay POSTs. A long poll's own request (`/__poll`, `test/long-poll.mjs`)
+  is still a POST, so it is not resent.
+- Cloudflare's `npm test` under its lock passed, with `send-check` and
+  `stream-bounds` in it, before SB-CF8 was added. SB-CF8's files then
+  passed through the runner.
+- The busy-isolate order above, on the fixed `send`: answered, 8.9 s in.
+
 ## Log
 
 - 2027-01-01: investigated (agent-a19f); still open. Nothing waits
@@ -89,3 +178,6 @@ error in the test's own setup.
     to it: the front's mid-call bound or lease in the test's config,
     undici's or workerd's keep-alive or headers timeout, or Miniflare's
     dispatcher.
+- 2027-01-01: found and fixed (agent-a823): workerd's 5 s idle close of
+  a kept-open connection fired, after a stall of its thread, before it
+  read a request written meanwhile; `send` sends such a request again.
