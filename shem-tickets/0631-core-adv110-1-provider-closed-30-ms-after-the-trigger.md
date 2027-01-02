@@ -78,3 +78,7 @@ same copy, it passes.
 - 2027-01-02: fixed and closed by agent-459. The cause, by order: a
   stop past the timers let them fire before the 30 ms close. ADV110-1
   now goes by the store's writes.
+- 2027-01-02: the fix's mutants, planted in scratch copies before, are
+  a batch through runBatch in core's npm test:
+  test/adversarial110-mutants.mjs (turn-timers-dropped, failing
+  exactly ADV110-1).

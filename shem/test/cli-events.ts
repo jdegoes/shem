@@ -157,8 +157,8 @@ const main = async (spawn: Spawn) => {
     expect(byType, { code: 0 }, "events counter --limit 4")
     expect(byOne, { code: 0 }, "events counter <key> --limit 2")
     const t = byType.out.map((l) => JSON.parse(l) as Line), o = byOne.out.map((l) => JSON.parse(l) as Line)
-    assert.deepEqual(t.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":0}', "invoke"], ["counter", 'arg:{"start":0}', "end"], ["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]])
-    assert.deepEqual(o.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]])
+    assert.deepEqual(t.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":0}', "invoke"], ["counter", 'arg:{"start":0}', "end"], ["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]], `events counter printed another type's lines, or not counter's: ${JSON.stringify(t)}`)
+    assert.deepEqual(o.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]], `events counter <key> printed another actor's lines, or not its own: ${JSON.stringify(o)}`)
   }
   ok("EV3 <actor> prints only that type's lines, <actor> <key> only that actor's")
   // ---------------------------------------------------------------- EV4 --limit, --for, | head

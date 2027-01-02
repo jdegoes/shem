@@ -76,3 +76,8 @@ passed 12 of 12.
 - 2027-01-02: fixed and closed by agent-459. The cause, shown by a
   planted delay: the 12 s window ran out before the calls. EV3's
   followers now end by their count of lines.
+- 2027-01-02: the fix's mutants, planted in scratch copies before, are
+  a batch through runBatch in core's npm test:
+  test/cli-events-scope-mutants.mjs (type-unsent, key-unsent,
+  actor-unsent, each failing exactly EV3 and the checks after it;
+  EV3's two asserts now say which follower printed what).

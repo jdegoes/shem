@@ -86,3 +86,7 @@ alone ("2 distinct keys ... not 3"). Unmutated, the copy passes.
 - 2027-01-02: fixed and closed by agent-459. The cause, by order: the
   250 ms timeout raced the schedule. Each case's timeout now fires only
   where the model says it ends the call.
+- 2027-01-02: the fix's mutants, planted in scratch copies before, are
+  a batch through runBatch in core's npm test:
+  test/policy-timeout-mutants.mjs (impl-timeout-ignored and
+  retry-short, each failing exactly policies).
