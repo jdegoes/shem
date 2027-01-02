@@ -25,6 +25,10 @@
       "types": "./dist/src/shem/index.d.ts",
       "default": "./dist/src/shem/index.js"
     },
+    "./node": {
+      "types": "./dist/src/shem/node.d.ts",
+      "default": "./dist/src/shem/node.js"
+    },
     "./core": {
       "types": "./dist/src/shem/core.d.ts",
       "default": "./dist/src/shem/core.js"

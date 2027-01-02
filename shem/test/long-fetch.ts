@@ -18,8 +18,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
+import { Cause, Effect, Exit, Layer, Schema } from "effect"
 import { Agent, setGlobalDispatcher } from "undici"
+import * as Ch from "effect/Channel"
+import { Actor, Fn, Http, ShemProvider } from "../src/shem/index.js"
 import { LIMITS, longFetch } from "../src/shem/internal/fetch.js"
+import { longFetch as nodeFetch } from "../src/shem/node.js"
 import { runWithChildren, type Spawn } from "./children.js"
 import { tempDir } from "./temp.js"
 
@@ -98,7 +102,7 @@ const seamAndLongFetch = async () => {
 const shem = pathToFileURL(join(root, "dist", "src", "shem", "index.js")).href
 const cli = pathToFileURL(join(root, "dist", "src", "shem", "Cli.js")).href
 const appModule = `import { Effect, Layer, Schema } from "effect"
-import { Actor, Fn, ShemProvider } from ${JSON.stringify(shem)}
+import { Actor, Call, Fn, Method, ShemProvider, Timer } from ${JSON.stringify(shem)}
 import * as Cli from ${JSON.stringify(cli)}
 const Slow = Fn.define("slow", { argument: { n: Schema.Number }, result: Schema.Number })
 const slow = Fn.implement(Slow)(({ n }) => Effect.as(Effect.sleep(${LATE}), n + 1))
@@ -108,7 +112,20 @@ const tick = Actor.implement(Tick)({
   on: { start: ({ argument }) => ({ state: argument.n }) },
   methods: { next: ({ state, succeed }) => ({ state: state + 1, do: [succeed(state + 1)] }) }
 })
-export default Cli.app([Slow, Tick], Layer.mergeAll(slow, ShemProvider.host(tick)).pipe(Layer.provideMerge(ShemProvider.memory)))
+// (a stream silent for QUIET ms between its two elements)
+const Watcher = Actor.define("watcher", { methods: { watch: { emits: Schema.Number } } })
+const watcher = Actor.implement(Watcher)({
+  methods: {
+    watch: Method.implement(Watcher.methods.watch)({
+      calls: { nap: Call.one(Timer.Sleep) },
+      on: {
+        start: ({ emit, request }) => [emit(1), request.nap({ millis: ${QUIET} })],
+        response: { nap: ({ emit, succeed }) => [emit(2), succeed()] }
+      }
+    })
+  }
+})
+export default Cli.app([Slow, Tick, Watcher], Layer.mergeAll(slow, ShemProvider.host(tick), ShemProvider.host(watcher)).pipe(Layer.provideMerge(ShemProvider.memory)))
 `
 const tickKey = encodeURIComponent(`arg:${JSON.stringify({ n: 41 })}`)
 interface Dev { readonly child: ChildProcess; readonly url: string; readonly err: () => string }
@@ -227,9 +244,44 @@ const theCli = async (spawn: Spawn) => {
   } finally { events.closeAllConnections(); events.close() }
 }
 
+// ---------------------------------------------------------------- Http.provider's calls (ticket 563)
+// (the definitions the served app implements, and a client of them in this process, whose global limits are the
+// seam's, LIMIT ms)
+const SlowDef = Fn.define("slow", { argument: { n: Schema.Number }, result: Schema.Number })
+const WatcherDef = Actor.define("watcher", { methods: { watch: { emits: Schema.Number } } })
+const clientOf = (url: string) => ShemProvider.remote({ actors: [WatcherDef], functions: [SlowDef] }).pipe(Layer.provideMerge(Http.provider(url, { fetch: nodeFetch })))
+const viaProvider = <A, E>(url: string, e: Effect.Effect<A, E, any>) => Effect.runPromiseExit(Effect.scoped(Effect.gen(function* () {
+  const ctx = yield* Layer.build(clientOf(url))
+  return yield* Effect.provide(e, ctx)
+})) as Effect.Effect<A, E>)
+
+const theProvider = async (spawn: Spawn) => {
+  const serve = await serveIn(spawn)
+  const late = await viaProvider(serve.url, Fn.client(SlowDef)({ n: 1 }))
+  assert.ok(Exit.isSuccess(late) && late.value === 2, `Http.provider with longFetch, a call answered ${LATE} ms late: ${Exit.isSuccess(late) ? late.value : Cause.pretty(late.cause).split("\n")[0]}`)
+  ok(`LF8 with undici's limits shortened to ${LIMIT} ms, an Http.provider call with shem/node's longFetch whose answer starts ${LATE} ms late gets its result`)
+
+  const quiet = await viaProvider(serve.url, Ch.runCollect(Actor.client(WatcherDef)().watch()))
+  assert.ok(Exit.isSuccess(quiet) && JSON.stringify(quiet.value) === "[1,2]", `Http.provider, a stream silent ${QUIET} ms: ${Exit.isSuccess(quiet) ? JSON.stringify(quiet.value) : Cause.pretty(quiet.cause).split("\n")[0]}`)
+  ok(`LF9 with undici's limits shortened to ${LIMIT} ms, an Http.provider call with shem/node's longFetch whose stream is silent ${QUIET} ms between elements hears both, then its end`)
+
+  const timed = await viaProvider(serve.url, Effect.timeout(Fn.client(SlowDef)({ n: 1 }), "500 millis"))
+  assert.ok(Exit.isFailure(timed) && Cause.pretty(timed.cause).includes("Timeout"), `the caller's timeout: ${Exit.isSuccess(timed) ? "it answered" : Cause.pretty(timed.cause).split("\n")[0]}`)
+  serve.child.kill("SIGTERM")
+  // (a server that closes every connection unanswered)
+  const closing = createServer((q) => { q.socket.destroy() })
+  await new Promise<void>((go) => closing.listen(0, "127.0.0.1", go))
+  try {
+    const lost = await viaProvider(`http://127.0.0.1:${(closing.address() as { port: number }).port}`, Fn.client(SlowDef)({ n: 1 }))
+    assert.ok(Exit.isFailure(lost) && Cause.pretty(lost.cause).includes("Unavailable"), `a closed connection: ${Exit.isSuccess(lost) ? "it answered" : Cause.pretty(lost.cause).split("\n")[0]}`)
+  } finally { closing.close() }
+  ok("LF10 an Http.provider call still ends at its caller's timeout, and a connection closed unanswered is still Unavailable")
+}
+
 runWithChildren(async (spawn) => {
   await honoured()
   await seamAndLongFetch()
   await throughTheFront(spawn)
   await theCli(spawn)
+  await theProvider(spawn)
 })

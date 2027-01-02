@@ -1878,6 +1878,23 @@ const env = ShemProvider.remote({ actors: [Counter] }).pipe(
   Layer.provideMerge(Http.provider("https://shem.example.com")))
 ```
 
+`Http.provider` sends with the runtime's own `fetch` unless given one.
+A Worker's, a browser's and Golem's QuickJS `fetch` set no deadline of
+their own. Node's does: it cuts an answer whose headers take 300 s, and
+a stream silent for 300 s. So in Node, give it `longFetch` from
+`shem/node`, one shared undici dispatcher with neither limit (ticket
+563, decisions 1185 and 1187). A call then waits as long as its
+caller's own bounds say (an Effect timeout, interruption), and a
+connection closed unanswered is still `Unavailable`. Only `shem/node`
+imports undici, so no other runtime's bundle carries it:
+
+```ts
+import { longFetch } from "shem/node"
+
+const env = ShemProvider.remote({ actors: [Counter] }).pipe(
+  Layer.provideMerge(Http.provider(url, { fetch: longFetch })))
+```
+
 Golem and Cloudflare host actors for their platforms' callers, with the
 exit and, for streaming methods, the elements in order. Golem's router
 also takes a receiving method's argument and elements as an NDJSON body
@@ -5066,6 +5083,7 @@ The names follow a few rules, so one can be guessed from another:
 | `Mcp.ts` | MCP both ways, through Effect AI |
 | `internal/tools.ts` | tools: one descriptor, for harnesses and Effect AI |
 | `index.ts`, `core.ts` | the main and foundation entry points |
+| `node.ts` | `shem/node`, Node only: `longFetch` (`internal/fetch.ts`) |
 | `internal/*` | exported only so declarations can name types; not API |
 | `internal/function.ts` | signatures, handles, outcomes |
 | `internal/actor.ts` | actor definitions, methods, actor ids |

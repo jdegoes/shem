@@ -407,6 +407,22 @@ been kept:
 yield* c.add.triggerAt(at, { by: 1 }).pipe(Effect.timeout("10 seconds"))
 ```
 
+The transport is the runtime's own `fetch` unless you give one. In a
+Worker, a browser or Golem, that sets no deadline either. Node's
+`fetch` does: it cuts an answer whose headers take 300 s, and a stream
+silent for 300 s. So in Node, pass `longFetch` from `shem/node`. It has
+neither limit, so a long agent turn or a quiet stream lasts as long as
+its caller waits:
+
+```ts
+import { longFetch } from "shem/node"
+
+Http.provider("https://shem.example.com", { fetch: longFetch })
+```
+
+`shem/node` is the only module that loads undici, so a Worker's or a
+page's bundle never carries it.
+
 Options: `fetch` (the transport) and `headers`, fixed or computed from
 each request's body (for a body that streams, from its first line).
 

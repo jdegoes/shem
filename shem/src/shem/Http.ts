@@ -862,6 +862,9 @@ export const provider = (url: string, options: {
   // at each call; null reads as not given; pass 109, as WorkspaceRemote.layer)
   if (options.fetch !== null) refuseValue("Http.provider", "fetch", options.fetch, isFunction, "a function (fetch's shape)")
   if (options.headers !== null) refuseValue("Http.provider", "headers", options.headers, (h) => isFunction(h) || isStringRecord(h), "a record of strings, or a function of the body giving one")
+  // (the transport: the runtime's own `fetch` unless one is given. In Node, whose `fetch` cuts an answer at 300 s, the
+  // caller passes `longFetch` from `shem/node`; this module names no Node-only transport, so no graph for a Worker, a
+  // browser or Golem's QuickJS reaches undici, ticket 563)
   const send = options.fetch ?? fetch
   const base = url.replace(/\/+$/, "")
   const unsupported = (what: string) => Effect.die(new Error(`Http.provider is a client of ${base}: it cannot ${what}`))

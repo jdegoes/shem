@@ -26,6 +26,7 @@ import * as Cli from "shem/cli"
 | `shem/meta` | Provider metadata, extended by declaration merging |
 | `shem/provider` | The provider SPI: `executeCall`, `keptRun` |
 | `shem/cli` | `Cli.app`, `Cli.run` and `Cli.main`: the `shem` command |
+| `shem/node` | Node only: `longFetch`, for `Http.provider` |
 | `shem/internal/*` | Exported only so declarations can name types; not API |
 
 The main entry point exports the namespaces `Fn`, `Actor`, `Call`,
