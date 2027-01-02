@@ -1276,7 +1276,8 @@ without going through `scripts/envelope.mjs`. It recognises an
 invocation by its form, not its words (ticket 586): the CLI's `invoke`,
 Golem's REST invoke-agent (its path, or a body naming `agentTypeName`
 and `methodName`), or a script's own helper named for invoke. A modelled
-oplog entry that names a method is not a call. It reads each call's whole
+oplog entry that names a method is not a call. In shell text it reads
+the method after the agent, quoted or bare (ticket 587). It reads each call's whole
 argument list, up to 15 lines, so a method name on a line below the
 invoke is caught too. A method name kept in a variable, or built at run
 time, is not read. Its exceptions are listed, each with its reason, and

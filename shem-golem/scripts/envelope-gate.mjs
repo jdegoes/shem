@@ -9,7 +9,9 @@
 //   REST invoke-agent (its path, or a body naming both `agentTypeName` and `methodName`, the key read within
 //   `BODY` lines of it), or a helper of a script's own (a call of a function named for invoke); read with the rest of
 //   its call (on until its parentheses close, at most `WINDOW` lines, so a method name on a later line of its
-//   arguments is read too). A line's words alone are not a call: a modelled oplog entry,
+//   arguments is read too). In shell text (`agent invoke`, in test.sh or a script's command string) the method is
+//   the word after the agent, past the CLI's flags, quoted or bare (`shellMethod`, ticket 587: test.sh names its
+//   methods bare, and a bare one was never read). A line's words alone are not a call: a modelled oplog entry,
 //   `{ invocation: { methodName: "deliver" } }` (turn-running-check.mjs), names a method and invokes nothing. One
 //   that names an enveloped method in a string
 //   literal goes through the envelope within that call (`envelope(`, `enveloped(`, test.sh's `$ENV`), or is on
@@ -20,6 +22,7 @@
 // Mutants (`--mutants`): `raw-attach`, receipt-retention.mjs's `attach` called with the body's own fields again, as
 // before 67d6231f; `raw-attach-split`, the same with its method on a line below the invoke; and
 // `raw-inspect-beside-fake`, a raw `inspect` call added to deploy-lib.mjs, beside its fake golem's excepted answers;
+// `raw-deliver-bare`, test.sh's bare-word `deliver` with its envelope dropped (ticket 587: read bare);
 // `words-not-forms`, the gate's trigger a line's words again (`invoke` or `methodName` anywhere, as before ticket
 // 586), which its modelled-entry case must refuse; and `raw-complete-beside-probe`, a raw `complete` of the ShemSender's added to complete-trap.mjs, beside its excepted probe of
 // CompleteProbe's own `complete` (ticket 145); the gate must name each. Its own cases (`CASES`, run every time): a modelled oplog entry passes, and each form of
@@ -61,6 +64,20 @@ const invocationForm = (lines, i) => {
   // (a REST body: `methodName` beside `agentTypeName`, within `BODY` lines either side)
   return /\bmethodName\b/.test(l) && lines.slice(Math.max(0, i - BODY), i + BODY + 1).some((x) => /\bagentTypeName\b/.test(x))
 }
+/** The method a shell invoke names (`golem agent invoke [flags] <agent> <method> ...`), quoted or bare, or undefined:
+ *  the word after the agent, past the CLI's flags (those that take a value skip it too). A method in a variable
+ *  (`$m`, `${m}`) is not read. */
+const VALUE_FLAGS = new Set(["--format", "--idempotency-key", "-i", "--schedule-at", "--profile", "--environment", "-E", "-A", "--app"])
+const shellWords = (text) => [...text.matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3])
+const shellMethod = (line) => {
+  const at = line.search(/\bagent\s+invoke\b/)
+  if (at < 0) return undefined
+  const words = shellWords(line.slice(at).replace(/^agent\s+invoke\b/, ""))
+  let k = 0
+  for (; k < words.length && words[k].startsWith("-"); k++) if (VALUE_FLAGS.has(words[k])) k++
+  const method = words[k + 1]
+  return method !== undefined && /^[a-zA-Z]+$/.test(method) ? method : undefined
+}
 const comment = (l) => { const t = l.trim(); return t.startsWith("//") || t.startsWith("#") || t.startsWith("*") }
 /** The gate's findings over `sources` (file → text). */
 const findings = (sources, form = invocationForm) => {
@@ -71,7 +88,14 @@ const findings = (sources, form = invocationForm) => {
       if (comment(line) || !form(lines, i)) return
       const call = callAt(lines, i).filter(([, l]) => !comment(l))
       const whole = call.map(([, l]) => l).join("\n")
-      if (/envelope\(|enveloped\(|\$ENV\b/.test(whole)) return
+      if (/envelope\(|enveloped\(|\$ENV\b|\$\{ENV\b/.test(whole)) return
+      // (a shell invoke's method, quoted or bare, ticket 587)
+      const bare = shellMethod(line)
+      if (bare !== undefined && ENVELOPED.has(bare)) {
+        const e = EXCEPTIONS.findIndex((e) => e.file === file && e.name === bare && whole.includes(e.premise))
+        if (e >= 0) used.add(e)
+        else wrong.set(`${file}:${i + 1}:${bare}`, `${file}:${i + 1}: \`${bare}\`, an enveloped method, invoked without the envelope (envelope.mjs; a shell invoke): ${line.trim().slice(0, 160)}`)
+      }
       // (a value's kind, `kind: "record"`, names a WAVE type, not a method)
       for (const [n, l] of call) for (const x of l.matchAll(/(kind:\s*)?(["'`])([a-zA-Z]+)\2(\s*:)?/g)) {
         const name = x[3]
@@ -91,6 +115,12 @@ const CASES = [
   { name: "modelled-entry", want: false, text: 'const started = (i) => at(i, "AgentInvocationStarted", { invocation: { methodName: "deliver" } })\nconst done = at(5, "AgentInvocationFinished", { methodName: "deliver" })' },
   { name: "cli-argv", want: true, text: 'golem(["agent", "invoke", "-L", id, "attach", "{}"])' },
   { name: "cli-shell", want: true, text: 'golem agent invoke -L "$id" "attach" \'{}\'' },
+  // (ticket 587: a bare method, as test.sh names them; past a flag that takes a value; and each through the envelope)
+  { name: "cli-shell-bare", want: true, text: 'bounded - golem agent invoke -L "ShemCounter(\\"$k\\")" deliver \'{"wire":"x"}\' >/dev/null 2>&1 || true' },
+  { name: "cli-shell-bare-flag", want: true, text: 'golem agent invoke -L --format json "ShemInbox(\\"$h\\")" attach \'{}\'' },
+  { name: "cli-shell-bare-env", want: false, text: 'bounded - golem agent invoke -L "ShemCounter(\\"$k\\")" deliver "${ENV[@]}" >/dev/null 2>&1 || true' },
+  { name: "cli-shell-quoted-env", want: false, text: 'golem agent invoke -L "$id" "deliver" $ENV' },
+  { name: "cli-shell-user-method", want: false, text: 'golem agent invoke -L "ShemCall(\\"$run-x\\")" invoke spin "$sk" count \'\'' },
   { name: "rest-body", want: true, text: 'rest("agents/invoke-agent", { appName: "shemgolem", envName, agentTypeName: "ShemInbox", mode: "await", methodName: "attach", parameters })' },
   { name: "rest-body-split", want: true, text: 'const body = {\n  appName: "shemgolem", envName, agentTypeName: "ShemInbox",\n  mode: "await",\n  methodName: "attach",\n  parameters }' },
   { name: "own-helper", want: true, text: 'await invoke(handle, "attach", [{ kind: "f64", value: 0 }], "await")' },
@@ -138,6 +168,17 @@ if (process.argv.includes("--mutants")) {
   else { failed = true; console.log("not ok - envelope-gate mutant raw-complete-beside-probe: not caught") }
 }
 if (process.argv.includes("--mutants")) {
+  // (`raw-deliver-bare`: test.sh's deliver, a bare word, its envelope dropped, ticket 587)
+  {
+    const ts = sources.get("test.sh"), env = `deliver "\${ENV[@]}"`
+    const at = ts.indexOf(env)
+    if (at < 0) { failed = true; console.log("not ok - envelope-gate mutant raw-deliver-bare: its line is not found (the source changed)") }
+    else {
+      const caught = findings(new Map([...sources, ["test.sh", ts.slice(0, at) + "deliver '{\"wire\":\"x\"}'" + ts.slice(at + env.length)]])).find((w) => w.startsWith("test.sh:") && w.includes("`deliver`"))
+      if (caught !== undefined) console.log(`ok - envelope-gate mutant raw-deliver-bare caught: ${caught.slice(0, 160)}`)
+      else { failed = true; console.log("not ok - envelope-gate mutant raw-deliver-bare: not caught") }
+    }
+  }
   // (`words-not-forms`: ticket 586's cause, the trigger by words)
   const words = (lines, i) => /invoke|methodName/.test(lines[i])
   const wrongUnder = CASES.filter((c) => (caseFindings(c.text, words).length > 0) !== c.want).map((c) => c.name)
