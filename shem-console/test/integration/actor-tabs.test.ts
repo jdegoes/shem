@@ -11,7 +11,8 @@
 // server of code/shem-cluster's harness (test/fixture/cluster.ts).
 //
 // Gains: `describe("timer cancel")` lands with #216, `describe("modes path")` with #240, `describe("cluster
-// timers")` with #263, and the readers' (#511 modes from the definition, #512 static graph) each with its route.
+// timers")` with #263, and the modes reader's (#511 modes from the definition) with its route. The static graph
+// (#512) landed with ticket 550: the Graph tab reads shem dev's own `GET /order?permissions`.
 // `describe("spend")` landed with #551: the stub's support inspect carries a loop harness's `spend`.
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
@@ -154,7 +155,18 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs over shem dev
       const want = inspected.calls.length + inspected.serving.length + inspected.outbox.length
       if (want === 0) yield* until(() => textOf(graph.root), (t) => t.includes(T.graph.none), "Graph: no neighbour")
       else yield* until(() => rowsOf(graph.root).length, (n) => n === want, "Graph: each neighbour")
-      assert.include(textOf(graph.root), T.graph.degraded(512), "the static graph said missing (#512)")
+      // (ticket 550: the order's static graph, as shem dev's own `GET /order?permissions` answers it, each kind by its
+      //  label: the names it declares, or that it declares none)
+      const route = yield* Effect.promise(async () => await (await fetch(`${dev.url}/order?permissions`, { headers: dev.headers })).json() as Record<"functions" | "calls" | "creates" | "core", ReadonlyArray<string>>)
+      const S = T.graph.statics
+      yield* until(() => textOf(graph.root), (t) => t.includes(S.caption("order")) && t.includes(S.kinds.core), "Graph: the static graph read")
+      const text = textOf(graph.root)
+      assert.notInclude(text, S.reading)
+      for (const kind of ["functions", "calls", "creates", "core"] as const) {
+        assert.include(text, S.kinds[kind])
+        if (route[kind].length === 0) assert.include(text, S.none(kind), `${kind}: declares none`)
+        else for (const name of route[kind]) assert.include(text, name, `${kind}: ${name}`)
+      }
     }).pipe(Effect.provide(layerThrough(web)), Effect.scoped))
 
   it.live("Agent draws a harness's transcript, the prompt running and the tool call it holds", () =>
@@ -201,9 +213,8 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs over shem dev
   describe("modes from the definition", () => {
     it.todo("Modes draws the type's modes and transitions, the current one lit (lands with #511)")
   })
-  describe("static graph", () => {
-    it.todo("Graph's static view draws the types its type may call (lands with #512)")
-  })
+  // (the static graph landed with ticket 550: "Modes, Outbox and Graph draw what the order's inspect holds" reads it
+  //  over shem dev's own route; the same on a real Golem type is test/golem/actor-detail.test.ts)
   // (ticket 551: the reader over the real client and the web backend, against the stub's inspect; the same on a real
   //  Golem loop harness is test/golem/actor-detail.test.ts, under npm run properties)
   describe("spend", () => {

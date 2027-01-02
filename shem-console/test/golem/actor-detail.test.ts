@@ -17,6 +17,7 @@ import { Effect, Layer } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
+import { LoadGraph } from "../../src/core/actor-tabs.ts"
 import * as ShemClient from "../../src/core/client.ts"
 import { copy } from "../../src/core/copy.ts"
 import { coreLayer } from "../../src/core/services.ts"
@@ -101,4 +102,29 @@ describe("the actor detail on a Golem server", () => {
       assert.strictEqual(budget, "no prompt running, 16 steps each")
       assert.lengthOf(root.all(Locator.attr("role", "meter")), 0, "no bar: no prompt is running")
     }).pipe(Effect.provide(layerOf(["counter", "harness"], globalThis.fetch)), Effect.scoped), 600_000)
+})
+
+// (ticket 550: the Graph tab's static graph, `LoadGraph`, read from the router's `GET /graphy?permissions` (ticket 512),
+//  shem-golem's app's type whose graph has every kind: it answers what the route itself answers, and wakes no agent)
+describe("the Graph tab's static graph on a Golem server (ticket 550)", () => {
+  it.live("LoadGraph answers the router's own GET /graphy?permissions: functions, calls, creates and core", () =>
+    Effect.gen(function*() {
+      const asked: Array<string> = []
+      const fetchAsked = ((input: string | URL | Request, init?: RequestInit) => {
+        const u = new URL(String(input))
+        asked.push(u.pathname + u.search)
+        return globalThis.fetch(input, init)
+      }) as typeof globalThis.fetch
+      const route = yield* Effect.promise(async () => {
+        const r = await fetch(`${base}/graphy?permissions`, { headers, signal: AbortSignal.timeout(120_000) })
+        return { status: r.status, body: await r.json() as { actor: string; functions: ReadonlyArray<string>; calls: ReadonlyArray<string>; creates: ReadonlyArray<string>; core: ReadonlyArray<string> } }
+      })
+      assert.strictEqual(route.status, 200, JSON.stringify(route.body))
+      for (const kind of ["functions", "calls", "creates", "core"] as const) assert.isAbove(route.body[kind].length, 0, `graphy declares ${kind}`)
+      const got = yield* Effect.gen(function*() { return yield* ((yield* LoadGraph) as any)({ type: "graphy" }) }).pipe(
+        Effect.provide(LoadGraph.layer.pipe(Layer.provide(ShemClient.http({ connection: { url: base, types: ["graphy"] }, base, headers, fetch: fetchAsked })))),
+        Effect.scoped) as Effect.Effect<any>
+      assert.deepInclude(got, { functions: route.body.functions, calls: route.body.calls, creates: route.body.creates, core: route.body.core })
+      assert.deepStrictEqual(asked.map((p) => p.replace(/^.*\/shem/, "")), ["/graphy?permissions"], "only the type's permissions are asked: no agent is woken")
+    }), 600_000)
 })

@@ -12,7 +12,8 @@
  *   Cluster, whose `inspect` carries no timers (#263), the tab says so.
  * - **Outbox**: the sends stored and not delivered.
  * - **Graph**: its neighbours now (the calls it holds, the callers it serves, its outbox targets); Enter opens an
- *   actor neighbour. The static graph of its type (`Actor.permissions`) is not served (#512), said on the tab.
+ *   actor neighbour. Beside them, its type's static graph (ticket 550): the functions, calls, creates and core its
+ *   implementation declares (`Actor.permissions`), read from Shem's `GET /<actor>?permissions` (#512).
  * - **Agent**: for a harness actor (its state holds `instructions` and `history`), the transcript of its ended
  *   prompts, each tool call expandable (Enter), the prompts running and the calls they hold; `x` opens the Interrupt
  *   dialog naming them. A loop harness's budget (ticket 551): a bar per running prompt, its model steps of its
@@ -26,7 +27,7 @@ import { Effect, Schema } from "effect"
 import { Component, Query, UiSchema } from "effect/ui"
 import { copy } from "./copy.ts"
 import { ShemClient } from "./client.ts"
-import { ActorDetail, ShemError } from "./domain.ts"
+import { ActorDetail, PERMISSION_KINDS, type PermissionKind, Permissions, ShemError } from "./domain.ts"
 import { offered, same, Shown } from "./hints.ts"
 import { traitsOf } from "./cost.ts"
 import { actorOf, type Column, fitTable, type Fitted } from "./invocations.ts"
@@ -100,18 +101,25 @@ export type ActorTabsProps = typeof ActorTabsProps.Type
  */
 export const Unserved = Schema.TaggedStruct("Unserved", { ticket: Schema.Number })
 export type Unserved = typeof Unserved.Type
-/** The tickets adding the routes: a type's modes and transitions, its static graph. (A harness's spend, #513, is
- *  served: `LoadSpend` reads it, ticket 551.) */
-export const ROUTE_TICKETS = { modes: 511, graph: 512 } as const
+/** The tickets adding the routes: a type's modes and transitions. (A harness's spend, #513, is served: `LoadSpend`
+ *  reads it, ticket 551; a type's static graph, #512, too: `LoadGraph` reads it, ticket 550.) */
+export const ROUTE_TICKETS = { modes: 511 } as const
 
 /** A type's modes and transitions, from its definition: not served yet (#511). */
 export class LoadModes extends Query.Service<LoadModes>()("shem-console/LoadModes", { args: { type: Schema.String }, success: Unserved, error: ShemError, staleTime: "1 hour" }) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Unserved.make({ ticket: ROUTE_TICKETS.modes }))))
 }
-/** A type's static graph, from `Actor.permissions`: not served yet (#512). */
-export class LoadGraph extends Query.Service<LoadGraph>()("shem-console/LoadGraph", { args: { type: Schema.String }, success: Unserved, error: ShemError, staleTime: "1 hour" }) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Unserved.make({ ticket: ROUTE_TICKETS.graph }))))
+/** A type's static graph (ticket 550, from Shem's 512): `GET /<actor>?permissions` through the core client, the
+ *  functions, calls, creates and core its implementation declares. It wakes no actor. A router that does not host the
+ *  type fails unsupported (501, with `instead`), an unknown type not-found, an older Shem bad-answer. */
+export class LoadGraph extends Query.Service<LoadGraph>()("shem-console/LoadGraph", { args: { type: Schema.String }, success: Permissions, error: ShemError, staleTime: "1 hour" }) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const client = yield* ShemClient
+    return ({ type }) => client.permissions(type)
+  }))
 }
+/** What the static graph reader said, once it has: the type's graph, or why it could not be read. */
+export type GraphReading = { readonly _tag: "Graph"; readonly permissions: Permissions } | { readonly _tag: "Failed"; readonly error: ShemError }
 /**
  * A harness actor's spend (ticket 551, from Shem's 513): its inspect's `spend`, read through the core client. A loop
  * harness answers its model steps against its `maxSteps`, one entry per running prompt (none while it is idle); an
@@ -133,11 +141,22 @@ export class LoadSpend extends Query.Service<LoadSpend>()("shem-console/LoadSpen
   }))
 }
 /** What each reader has answered, once it has. */
-export type Readings = { readonly modes?: Unserved | undefined; readonly graph?: Unserved | undefined; readonly spend?: SpendReading | undefined }
-type Result = { readonly _tag: string; readonly value?: unknown } | undefined
+export type Readings = { readonly modes?: Unserved | undefined; readonly graph?: GraphReading | undefined; readonly spend?: SpendReading | undefined }
+type Result = { readonly _tag: string; readonly value?: unknown; readonly cause?: { readonly reasons?: ReadonlyArray<{ readonly _tag: string; readonly error?: unknown }> } } | undefined
 const answered = <A>(r: Result): A | undefined => r !== undefined && r._tag === "Success" ? r.value as A : undefined
+/** The reader's failure, as Shem said it (a defect is no answer: it stays unread). */
+const failedWith = (r: Result): ShemError | undefined => {
+  const e = r !== undefined && r._tag === "Failure" ? r.cause?.reasons?.find((x) => x._tag === "Fail")?.error : undefined
+  return e instanceof ShemError ? e : undefined
+}
+const graphReading = (r: Result): GraphReading | undefined => {
+  const permissions = answered<Permissions>(r)
+  if (permissions !== undefined) return { _tag: "Graph", permissions }
+  const error = failedWith(r)
+  return error === undefined ? undefined : { _tag: "Failed", error }
+}
 export const readingsOf = (q: { readonly modes?: Result; readonly graph?: Result; readonly spend?: Result }): Readings =>
-  ({ modes: answered<Unserved>(q.modes), graph: answered<Unserved>(q.graph), spend: answered<SpendReading>(q.spend) })
+  ({ modes: answered<Unserved>(q.modes), graph: graphReading(q.graph), spend: answered<SpendReading>(q.spend) })
 
 /** A prompt's steps of the limit, as `shem inspect` prints them (`3 of 16 steps`). */
 const stepsOf = (steps: number, limit: number) => T.agent.steps(steps, limit)
@@ -359,13 +378,49 @@ const OUTBOX_COLUMNS = (L: ReadonlyArray<string>): ReadonlyArray<Column> => [{ i
 const GRAPH_COLUMNS = (L: ReadonlyArray<string>): ReadonlyArray<Column> =>
   [{ id: "who", label: L[0] ?? "", drop: null, wraps: true }, { id: "how", label: L[1] ?? "", drop: null }, { id: "via", label: L[2] ?? "", drop: 1, wraps: true }]
 
+/** The Graph tab's static part: its caption, the four kinds of edges in order (each its label, the names it reaches,
+ *  or the words saying it declares none), and a note while it is read or where it cannot be (`tone` gold for a
+ *  router that does not host the type, rose for an unknown type or an older Shem). */
+export interface StaticGraph {
+  readonly caption: string
+  readonly kinds: ReadonlyArray<{ readonly kind: PermissionKind; readonly label: string; readonly names: ReadonlyArray<string>; readonly none: string | null }>
+  readonly note: { readonly text: string; readonly tone: "muted" | "gold" | "rose" } | null
+}
+
+/** The static graph as the Graph tab draws it, from what its reader said (`undefined`: not answered yet). */
+export const staticGraphOf = (type: string, reading: GraphReading | undefined): StaticGraph => {
+  const S = T.graph.statics
+  const caption = S.caption(type)
+  if (reading === undefined) return { caption, kinds: [], note: { text: S.reading, tone: "muted" } }
+  if (reading._tag === "Failed") {
+    const e = reading.error
+    return {
+      caption, kinds: [],
+      note: e.kind === "unsupported" ? { text: S.notHosted(e.message), tone: "gold" }
+        : e.kind === "not-found" ? { text: S.unknownType(type), tone: "rose" }
+        : e.kind === "bad-answer" ? { text: S.olderShem, tone: "rose" }
+        : { text: S.failed(e.message), tone: "rose" }
+    }
+  }
+  return {
+    caption, note: null,
+    kinds: PERMISSION_KINDS.map((kind) => {
+      const names = reading.permissions[kind]
+      return { kind, label: S.kinds[kind], names, none: names.length === 0 ? S.none(kind) : null }
+    })
+  }
+}
+
 export type TabScreen =
   | { readonly _tag: "Modes"; readonly degraded: ReadonlyArray<string>; readonly view: "chart" | "list"; readonly toggle: { readonly chart: string; readonly list: string }
       readonly nodes: ReadonlyArray<ModeNode & { readonly focused: boolean }>; readonly path: { readonly caption: string; readonly rows: ReadonlyArray<{ readonly mode: string; readonly when: string }> }; readonly empty: string | null }
   | { readonly _tag: "Timers"; readonly degraded: ReadonlyArray<string>; readonly table: Fitted<Row & { readonly cancel: "off" | "none"; readonly late: boolean }>
       readonly cancel: { readonly label: string; readonly off: string; readonly cannot: string; readonly cannotWhy: string }; readonly empty: string | null }
   | { readonly _tag: "Outbox"; readonly degraded: ReadonlyArray<string>; readonly table: Fitted<Row>; readonly empty: string | null }
-  | { readonly _tag: "Graph"; readonly degraded: ReadonlyArray<string>; readonly self: string; readonly table: Fitted<Row & { readonly opens: boolean }>; readonly empty: string | null }
+  | { readonly _tag: "Graph"; readonly degraded: ReadonlyArray<string>; readonly self: string; readonly table: Fitted<Row & { readonly opens: boolean }>; readonly empty: string | null
+      /** The type's static graph (ticket 550): each kind of edge its implementation declares, labelled by its kind; or,
+       *  while it is read or where it cannot be, what stands in for it. */
+      readonly statics: StaticGraph }
   | { readonly _tag: "Agent"; readonly degraded: ReadonlyArray<string>; readonly harness: boolean; readonly caption: string; readonly sub: string
       readonly entries: ReadonlyArray<Entry & { readonly index: number; readonly focused: boolean; readonly expanded: boolean; readonly who: string; readonly callLabels: ReadonlyArray<string> }>
       readonly running: string | null; readonly tools: { readonly caption: string; readonly items: ReadonlyArray<string> }
@@ -412,7 +467,8 @@ export const tabScreenOf = (p: Pick<ActorTabsProps, "tab" | "type" | "key" | "de
     case "graph": {
       const rows = neighboursOf(d)
       return {
-        _tag: "Graph", note, degraded: [T.graph.degraded(missing(readings.graph, ROUTE_TICKETS.graph))], self: `${p.type} ${p.key}`,
+        // (ticket 550: the static graph is read from Shem, so nothing here is degraded; it stands beside the neighbours)
+        _tag: "Graph", note, degraded: [], self: `${p.type} ${p.key}`, statics: staticGraphOf(p.type, readings.graph),
         table: fitTable(GRAPH_COLUMNS(T.graph.columns), rows.map((n, i) => {
           const a = actorOf(n.who)
           return { id: n.id, index: i, cells: [a === undefined ? n.who : `${a.type} ${a.key}`, T.graph[n.how], n.via], focused: model.cursor === i, opens: a !== undefined }

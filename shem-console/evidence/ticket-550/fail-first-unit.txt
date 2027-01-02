@@ -1,0 +1,126 @@
+[run] changed since origin/main (merge base fe81f4c72): 2 files
+[run] changed: 2 files of the console changed: test/golem/actor-detail.test.ts, test/unit/graph-reader.test.ts
+[run] changed: runs unit (full budgets): vitest relates 1 unit file (test/unit/graph-reader.test.ts)
+[run] changed: runs golem actor detail: vitest relates test/golem/actor-detail.test.ts
+[run] waiting for the test lock: pid 81012 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 98444)
+[shem-build] /private/tmp/claude-501/s/742072574082/scratchpad/wt550/code/shem: dist/ is current
+
+> shem-console@0.1.0 reinstall
+> node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf "${npm_config_local_prefix:?}/node_modules/shem" && npm install --silent'
+
+[run] build: passed in 8 s
+[run] unit (full budgets): started (pid 179)
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/wt550/code/shem-console
+
+ ❯ |unit| test/unit/graph-reader.test.ts (4 tests | 4 failed) 9ms
+   ❯ the Graph tab's static graph reader (ticket 550) (4)
+     × answers the four lists of GET /<actor>?permissions, asking nothing else 6ms
+     × keeps an empty list empty: the type declares none of that kind 1ms
+     × a 501 from a router that does not host the type fails unsupported, with Shem's words and its instead 1ms
+     × an unknown type fails not-found 0ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |unit| test/unit/graph-reader.test.ts > the Graph tab's static graph reader (ticket 550) > answers the four lists of GET /<actor>?permissions, asking nothing else
+AssertionError: expected { _tag: 'Unserved', ticket: 512 } to have deep property 'functions'
+ ❯ test/unit/graph-reader.test.ts:41:14
+     39|       assert.isTrue(Exit.isSuccess(got), `answered: ${JSON.stringify(g…
+     40|       const value = Exit.isSuccess(got) ? got.value : undefined
+     41|       assert.deepInclude(value, { functions: ["price"], calls: ["count…
+       |              ^
+     42|       assert.deepStrictEqual(asked, ["/graphy?permissions"], "no actor…
+     43|     }))
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:3952:20
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ runFiber node_modules/effect/src/internal/effect.ts:5884:9
+ ❯ node_modules/effect/src/internal/effect.ts:5907:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  |unit| test/unit/graph-reader.test.ts > the Graph tab's static graph reader (ticket 550) > keeps an empty list empty: the type declares none of that kind
+AssertionError: expected { _tag: 'Unserved', ticket: 512 } to have deep property 'functions'
+ ❯ test/unit/graph-reader.test.ts:50:14
+     48|       assert.isTrue(Exit.isSuccess(got), `answered: ${JSON.stringify(g…
+     49|       const value = Exit.isSuccess(got) ? got.value : undefined
+     50|       assert.deepInclude(value, { functions: [], calls: [], creates: […
+       |              ^
+     51|     }))
+     52|
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:3952:20
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ runFiber node_modules/effect/src/internal/effect.ts:5884:9
+ ❯ node_modules/effect/src/internal/effect.ts:5907:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  |unit| test/unit/graph-reader.test.ts > the Graph tab's static graph reader (ticket 550) > a 501 from a router that does not host the type fails unsupported, with Shem's words and its instead
+AssertionError: failed: {"_id":"Exit","_tag":"Success","value":{"_tag":"Unserved","ticket":512}}: expected false to be true
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ test/unit/graph-reader.test.ts:56:14
+     54|     Effect.gen(function*() {
+     55|       const got = yield* read("remote", [])
+     56|       assert.isTrue(Exit.isFailure(got), `failed: ${JSON.stringify(got…
+       |              ^
+     57|       const e = Exit.isFailure(got) ? (got.cause.reasons[0] as any).er…
+     58|       assert.strictEqual(e?.kind, "unsupported")
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:3952:20
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ runFiber node_modules/effect/src/internal/effect.ts:5884:9
+ ❯ node_modules/effect/src/internal/effect.ts:5907:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  |unit| test/unit/graph-reader.test.ts > the Graph tab's static graph reader (ticket 550) > an unknown type fails not-found
+AssertionError: failed: {"_id":"Exit","_tag":"Success","value":{"_tag":"Unserved","ticket":512}}: expected false to be true
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ test/unit/graph-reader.test.ts:66:14
+     64|     Effect.gen(function*() {
+     65|       const got = yield* read("nobody", [])
+     66|       assert.isTrue(Exit.isFailure(got), `failed: ${JSON.stringify(got…
+       |              ^
+     67|       assert.strictEqual(Exit.isFailure(got) ? (got.cause.reasons[0] a…
+     68|     }))
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:3952:20
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ runFiber node_modules/effect/src/internal/effect.ts:5884:9
+ ❯ node_modules/effect/src/internal/effect.ts:5907:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  4 failed (4)
+   Start at  18:23:13
+   Duration  472ms (import 88%, transform 8%, tests 3%, worker 1%)
+
+[run] stopped at the unit (full budgets) tier: it failed (1) after 1 s

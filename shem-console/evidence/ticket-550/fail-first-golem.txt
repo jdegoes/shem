@@ -1,0 +1,16 @@
+[run] changed since origin/main (merge base eec17f7a8): 3 files
+[run] changed: 2 files of the console changed: test/golem/actor-detail.test.ts, test/unit/graph-reader.test.ts
+[run] changed: runs golem actor detail: vitest relates test/golem/actor-detail.test.ts
+[run] waiting for the test lock: pid 96814 holds it (test of shem-console), queued first come, first served
+[run] build: started (pid 88985)
+[run] build: passed in 31 s
+[run] golem actor detail: started (pid 94257)
+     × LoadGraph answers the router's own GET /graphy?permissions: functions, calls, creates and core 60ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  |golem| test/golem/actor-detail.test.ts > the Graph tab's static graph on a Golem server (ticket 550) > LoadGraph answers the router's own GET /graphy?permissions: functions, calls, creates and core
+AssertionError: expected { _tag: 'Unserved', ticket: 512 } to have deep property 'functions'
+      Tests  1 failed | 2 passed (3)
+# golem-server: failed run kept: /Users/john/.tmp/shem-golem-failed/2027-01-01T23-37-41-988Z-94260 (the newest failed runs' are kept within 5.00 GB, SHEM_GOLEM_FAILED_BUDGET_GB)
+[golem actor detail] server log kept: /Users/john/.tmp/shem-console-golem/2027-01-01T23-36-42-048Z-94257-server.log.gz
+[golem actor detail] harness exited 1
+[run] stopped at the golem actor detail tier: it failed (1) after 60 s

@@ -142,7 +142,18 @@ export const copy = {
       columns: ["NEIGHBOUR", "HOW", "HANDLE"] as const,
       calls: "calls", serves: "serves", sends: "sends",
       none: "It holds no call, serves none and has nothing undelivered: no neighbour now.",
-      degraded: (ticket: number) => `Its neighbours now, as inspected: the static graph of its type (Actor.permissions) is not served yet (#${ticket}).`,
+      /** Its type's static graph (ticket 550): what the implementation declares it may reach, from Shem's `?permissions`. */
+      statics: {
+        caption: (type: string) => `What ${type} may reach, as its implementation declares`,
+        kinds: { functions: "functions it calls", calls: "types it calls", creates: "types it creates", core: "Shem services it uses" },
+        none: (kind: "functions" | "calls" | "creates" | "core") =>
+          kind === "functions" ? "declares no function" : kind === "calls" ? "declares no type it calls" : kind === "creates" ? "declares no type it creates" : "declares no Shem service",
+        reading: "Reading its type's static graph…",
+        notHosted: (said: string) => `Its type's static graph is not served here: ${said}`,
+        unknownType: (type: string) => `This Shem has no actor type ${type}, so it has no static graph to read.`,
+        olderShem: "This Shem serves no static graph (GET /<actor>?permissions): it is older than that route.",
+        failed: (said: string) => `Its type's static graph could not be read: ${said}`
+      },
       notAnActor: (who: string) => `${who} is not an actor: there is no detail to open`
     },
     agent: {

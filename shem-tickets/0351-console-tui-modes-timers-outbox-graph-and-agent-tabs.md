@@ -80,3 +80,11 @@ timers in `inspect` are a gap).
   `budget` (its `bars`, one per running prompt, or its `text` and
   `why`). `x` passes `spendText` in the Interrupt dialog's Spend row,
   as the web does (decision 1290).
+- 2027-01-01: handed the static graph reader by ticket 550. The
+  terminal's Graph tab reads the type's static graph through the same
+  core reader, `LoadGraph` in `src/core/actor-tabs.ts`, which asks
+  `GET /<actor>?permissions`. It draws `tabScreenOf`'s `statics` (from
+  `staticGraphOf`): the caption, the four kinds each with its label
+  and names or its `none`, or the `note` with its tone while it is
+  read or where it cannot be. Draw it beside the neighbours, as the
+  web does (decision 1267).

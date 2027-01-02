@@ -4,7 +4,7 @@
 // reason (#216); Cluster's missing timers said (#263); the outbox's wires; the graph's neighbours, an actor one opened
 // with Enter; a harness's transcript, a tool call expanded, and `x` asking for the Interrupt dialog, which names the
 // prompt, its spend (ticket 551's harness-spend.test.ts has its answers) and the running tool call. Then the readers
-// of what Shem does not serve (#511, #512), each tab's key hints (decision 1230) and one owner a key (ticket 497).
+// of what Shem does not serve (#511), the Graph tab's static graph from `?permissions` (ticket 550), each tab's key hints (decision 1230) and one owner a key (ticket 497).
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Story } from "effect/ui/testing"
@@ -12,7 +12,7 @@ import {
   ActorTabsEvents, ActorTabsLogic, ActorTabsMessage, isHarness, neighboursOf, ROUTE_TICKETS, TAB_OFF_HINTS, tabHints, tabScreenOf
 } from "../../src/core/actor-tabs.ts"
 import { TAB_OWNS, tabOwns } from "../../src/core/actor-screen.ts"
-import { ConnectionInfo, type ActorDetail } from "../../src/core/domain.ts"
+import { ConnectionInfo, type ActorDetail, ShemError } from "../../src/core/domain.ts"
 import { copy } from "../../src/core/copy.ts"
 import { frameOf } from "../../src/core/dialog-frame.ts"
 import { interruptDialogFor } from "../../src/core/dialogs.ts"
@@ -112,12 +112,40 @@ describe("Graph (guide §4.5, C18)", () => {
     serving: [{ handle: "h-9", method: "pay", caller: "external" }],
     outbox: [{ to: "shipment/s-1", wire: "invoke" }]
   })
-  it("its neighbours: the calls it holds, the callers it serves, its outbox targets; the static graph said missing", () => {
+  it("its neighbours: the calls it holds, the callers it serves, its outbox targets; the static graph while it is read", () => {
     assert.deepStrictEqual(neighboursOf(d).map((n) => [n.who, n.how]), [["payment/p-1", "calls"], ["external", "serves"], ["shipment/s-1", "sends"]])
     const g = tabScreenOf(props("graph", d), { cursor: 0, view: "chart", open: null, note: null })
     if (g._tag !== "Graph") return assert.fail(g._tag)
     assert.deepStrictEqual(g.table.rows.map((r) => [r.cells[0], r.cells[1], r.opens]), [["payment p-1", T.graph.calls, true], ["external", T.graph.serves, false], ["shipment s-1", T.graph.sends, true]])
-    assert.deepStrictEqual(g.degraded, [T.graph.degraded(ROUTE_TICKETS.graph)])
+    assert.deepStrictEqual(g.degraded, [], "the static graph is served (ticket 550): nothing is degraded")
+    assert.deepStrictEqual(g.statics, { caption: T.graph.statics.caption("order"), kinds: [], note: { text: T.graph.statics.reading, tone: "muted" } })
+  })
+  it("its type's static graph (ticket 550): each kind labelled, in order, an empty one said declared none", () => {
+    const permissions = { actor: "order", functions: ["price"], calls: ["payment", "shipment"], creates: [], core: ["Timer.Sleep"] }
+    const g = tabScreenOf(props("graph", d), { cursor: 0, view: "chart", open: null, note: null }, { graph: { _tag: "Graph", permissions } })
+    if (g._tag !== "Graph") return assert.fail(g._tag)
+    const S = T.graph.statics
+    assert.isNull(g.statics.note)
+    assert.deepStrictEqual(g.statics.kinds, [
+      { kind: "functions", label: S.kinds.functions, names: ["price"], none: null },
+      { kind: "calls", label: S.kinds.calls, names: ["payment", "shipment"], none: null },
+      { kind: "creates", label: S.kinds.creates, names: [], none: S.none("creates") },
+      { kind: "core", label: S.kinds.core, names: ["Timer.Sleep"], none: null }
+    ])
+    assert.lengthOf(g.table.rows, 3, "beside the runtime neighbours, which stay")
+  })
+  it("a 501 stays degraded with Shem's words and its instead; an unknown type and an older Shem say so", () => {
+    const S = T.graph.statics
+    const of = (error: ShemError) => {
+      const g = tabScreenOf(props("graph", d), { cursor: 0, view: "chart", open: null, note: null }, { graph: { _tag: "Failed", error } })
+      return g._tag === "Graph" ? g.statics : assert.fail(g._tag)
+    }
+    const said = "this server's provider (golem) does not host order: its permissions are its implementation's (instead: the router of the server that hosts order)"
+    assert.deepStrictEqual(of(new ShemError({ kind: "unsupported", status: 501, message: said, instead: "the router of the server that hosts order" })).note, { text: S.notHosted(said), tone: "gold" })
+    assert.include(S.notHosted(said), "instead: the router of the server that hosts order")
+    assert.deepStrictEqual(of(new ShemError({ kind: "not-found", status: 404, message: `no actor "order"` })).note, { text: S.unknownType("order"), tone: "rose" })
+    assert.deepStrictEqual(of(new ShemError({ kind: "bad-answer", status: 200, message: "a listing" })).note, { text: S.olderShem, tone: "rose" })
+    assert.deepStrictEqual(of(new ShemError({ kind: "not-found", status: 404, message: "x" })).kinds, [], "no kinds where none was read")
   })
   it.effect("Enter opens an actor neighbour; on one that is no actor it says so", () =>
     Effect.gen(function*() {

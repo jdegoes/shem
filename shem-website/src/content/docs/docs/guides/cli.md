@@ -1215,7 +1215,12 @@ shem calls order 'arg:{"id":"o-48213"}' --kind timed --json
   cancel` cancels it. A `Timer.Sleep` can't be cancelled.
 - **Outbox** (`6`) lists the sends not yet delivered.
 - **Graph** (`7`) lists its neighbours: the calls it holds, the callers
-  it serves and where its outbox sends. Enter opens an actor.
+  it serves and where its outbox sends. Enter opens an actor. Beside
+  them is what its type may reach, as the implementation declares it
+  (`GET /<actor>?permissions`). That's the functions it calls, the
+  types it calls, the types it creates, and the Shem services it uses.
+  A kind with no names says it declares none. Reading it wakes no
+  actor.
 - **Agent** (`8`) shows a harness actor's transcript. Enter expands a
   tool call. A loop harness's budget shows a bar for each running
   prompt, named by its handle: its steps out of the limit, as the
@@ -1236,7 +1241,8 @@ Some of these wait on Shem, and the tabs say so:
 
 - Modes shows only the mode the actor is in until Shem serves a type's
   modes and transitions, and its path waits on a journal of turns.
-- Graph shows neighbours only until Shem serves a type's static graph.
+- Graph's static part needs a router that hosts the type. Another
+  server's router says so in Shem's words, with what to ask instead.
 - On Cluster, `shem inspect` lists no timers yet, so Timers says so.
 
 ### Events, the live tail

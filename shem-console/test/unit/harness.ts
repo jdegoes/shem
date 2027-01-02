@@ -13,7 +13,7 @@ import { CAPABILITY_NAMES, type CapabilityMap, ProbeResult } from "../../src/cor
 import { ShemClient, type ShemClientShape } from "../../src/core/client.ts"
 import type { Listing } from "../../src/core/project.ts"
 import { Settings, type SettingsShape } from "../../src/core/settings.ts"
-import type { ActorDetail, ActorRow, ListedCall, MethodList, ShemEvent } from "../../src/core/domain.ts"
+import type { ActorDetail, ActorRow, ListedCall, MethodList, Permissions, ShemEvent } from "../../src/core/domain.ts"
 import { ShemError } from "../../src/core/domain.ts"
 import { entryOf, type LogicName } from "../harness/logics.ts"
 import { bareWeb } from "../harness/web.ts"
@@ -29,6 +29,7 @@ export type Call =
   | { readonly op: "events"; readonly actor: string | undefined; readonly key: string | undefined }
   | { readonly op: "calls"; readonly type: string; readonly key: string; readonly state: string }
   | { readonly op: "methods"; readonly type: string }
+  | { readonly op: "permissions"; readonly type: string }
 
 export interface World {
   readonly types: ReadonlyArray<string>
@@ -36,6 +37,8 @@ export interface World {
   readonly details?: ReadonlyArray<ActorDetail>
   /** The calls each actor's provider keeps (`calls`, ticket 206), by `<type> <key>`: none where absent. */
   readonly kept?: Readonly<Record<string, ReadonlyArray<ListedCall>>>
+  /** Each type's static graph (`permissions`, ticket 550), by type: not-found where absent. */
+  readonly permissions?: Readonly<Record<string, Permissions>>
   /** The events stream: what `events` serves (a test's queue, or a stream). */
   readonly events?: Stream.Stream<ShemEvent>
   /** Each call's outcome (default: success). */
@@ -117,6 +120,12 @@ export const clientOf = (world: World): ShemClientShape => ({
     return m === undefined
       ? Effect.fail(new ShemError({ kind: "bad-answer", status: 200, message: "a listing, not a method list" }))
       : Effect.succeed(m)
+  })),
+  permissions: (type) => answered(world, { op: "permissions", type }, Effect.suspend(() => {
+    const p = world.permissions?.[type]
+    return p === undefined
+      ? Effect.fail(new ShemError({ kind: "not-found", status: 404, message: `no actor ${JSON.stringify(type)}` }))
+      : Effect.succeed(p)
   })),
   events: (scope) => Stream.unwrap(answered(world, { op: "events", actor: scope.actor, key: scope.key }, Effect.succeed(
     (world.events ?? Stream.never).pipe(

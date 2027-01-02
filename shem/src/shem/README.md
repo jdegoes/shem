@@ -3872,6 +3872,14 @@ shem skill --path                              # the skill for coding agents' fo
   - **Outbox** lists the sends stored and not delivered.
   - **Graph** lists the actor's neighbours now: the calls it holds, the
     callers it serves and its outbox targets. Enter opens an actor one.
+    Beside them is its type's static graph, read from `GET
+    /<actor>?permissions` through the core client (ticket 550). It
+    shows what the implementation declares in `Actor.permissions`:
+    the functions it calls, the types it calls, the types it creates,
+    and the Shem services it uses. Each kind is labelled, and a kind
+    with no names says it declares none. A router that doesn't host
+    the type says so in Shem's words, with its `instead`. An unknown
+    type and an older Shem without the route each say so.
   - **Agent** shows a harness actor's transcript (its state's
     `history`), each tool call expanded with Enter, the prompts running
     and the calls they hold. Its budget is a loop harness's `spend`
@@ -3886,9 +3894,9 @@ shem skill --path                              # the skill for coding agents' fo
   Each tab says what it cannot show yet, and reads it through its own
   reader (`LoadModes`, `LoadGraph`, `LoadSpend`), so each route swaps
   one reader in when it lands. `LoadSpend` reads `inspect`'s `spend`
-  through the core client. Shem serves no type's modes and
-  transitions (ticket 511) and no static graph from
-  `Actor.permissions` (ticket 512). The modes path
+  and `LoadGraph` reads `?permissions`, both through the core client.
+  Shem serves no type's modes and transitions yet (ticket 511). The
+  modes path
   needs the turn journal (ticket 240). Cluster's `inspect` lists no
   timers (ticket 263), and its Timers tab says so.
 

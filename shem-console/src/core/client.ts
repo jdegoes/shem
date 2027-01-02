@@ -15,7 +15,7 @@ import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
-import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, MethodList, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
+import { ActorDetail, ActorPage, CallPage, Cancelled, Created, type EventScope, MethodList, Permissions, Receipt, Refusal, RESTART_HEADER, RESTART_PATH, Restarted, ShemError, ShemEvent, TimerCancelled, type TimerRef } from "./domain.ts"
 import type { Provider } from "./live.ts"
 
 /** Where the client is connected, as the frame names it. */
@@ -47,6 +47,10 @@ export interface ShemClientShape {
   /** A type's methods and their JSON Schemas (`GET /<actor>?methods`, ticket 459), waking no actor. A Shem that does
    *  not serve the route answers its listing instead, which fails `bad-answer`: no list is guessed from it. */
   readonly methods: (type: string) => Effect.Effect<MethodList, ShemError>
+  /** A type's static graph (`GET /<actor>?permissions`, Shem's ticket 512), waking no actor: 404 for an unknown type,
+   *  501 with `instead` from a router that does not host it. A Shem that does not serve the route answers its listing
+   *  instead, which fails `bad-answer`. */
+  readonly permissions: (type: string) => Effect.Effect<Permissions, ShemError>
   /** The wires delivered from now on, in order; ends when the connection does. */
   readonly events: (scope: EventScope) => Stream.Stream<ShemEvent, ShemError>
   /** A new actor of `type`, made with `argument` (its constructor's): its key. */
@@ -171,6 +175,7 @@ export const make = (options: HttpOptions): ShemClientShape => {
       return json(CallPage, `/?${query}`)
     },
     methods: (type) => json(MethodList, `/${segment(type)}?methods`),
+    permissions: (type) => json(Permissions, `/${segment(type)}?permissions`),
     events: (scope) => {
       const query = new URLSearchParams({ events: "" })
       if (scope.actor !== undefined) query.set("actor", scope.actor)
@@ -249,6 +254,7 @@ export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegi
     inspect: (type, key) => client.inspect(type, key).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     calls: (type, key, page) => client.calls(type, key, page).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     methods: (type) => client.methods(type).pipe(Effect.tap(() => ok), Effect.tapError(met)),
+    permissions: (type) => client.permissions(type).pipe(Effect.tap(() => ok), Effect.tapError(met)),
     // (each stream counted while it is open, so the status bar can tell "still asking" from "not asked here": ticket 451)
     events: (scope) => client.events(scope).pipe(
       Stream.onStart(asked(1)),

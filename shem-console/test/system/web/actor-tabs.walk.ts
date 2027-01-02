@@ -25,6 +25,7 @@ const T = copy.tabs207
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, target: string, turn: number
 const SUPPORT = "s-1"
 const LATER = "2099-01-01T00:00:00.000Z"
+const STATIC = { actor: "cart", functions: ["quoteShippingForEveryWarehouseAndCarrierInTheRegion", "price"], calls: ["counter"], creates: ["counter"], core: [] }
 beforeAll(async () => {
   servers = await startServers()
   target = (JSON.parse(await servers.dev.shemAsync(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
@@ -43,6 +44,9 @@ beforeAll(async () => {
         calls: [{ slot: "charge", key: "", target: "counter/c-207", handle: "r-207" }],
         serving: []
       } as never } },
+      // (ticket 550: the cart's static graph, as Shem's 512 answers it, each kind drawn and one empty; a function's
+      //  name long enough to wrap at 760)
+      { name: "permissions", method: "GET", match: "^/cart\\?permissions$", answer: { status: 200, body: STATIC as never } },
       { name: "inspect", method: "GET", match: `^/support/${SUPPORT}$`, answer: { status: 200, body: {
         actor: "support", key: SUPPORT, turn: 7, readable: true, mode: null, timers: [], outbox: [],
         state: {
@@ -78,7 +82,8 @@ const TABS = [
   { key: "3", tab: "modes", drawn: '[data-mode="awaiting-payment"]' },
   { key: "5", tab: "timers", drawn: '[data-row="t-207"]' },
   { key: "6", tab: "outbox", drawn: "[data-row]" },
-  { key: "7", tab: "graph", drawn: "[data-row]" }
+  // (ticket 550: the runtime neighbours, and the static graph read beside them)
+  { key: "7", tab: "graph", drawn: '[data-part="static-graph"] dd[data-kind="core"]' }
 ] as const
 
 /** The layout's failures on the tab shown, gathered with `when` (ticket 497's checks). */
@@ -118,6 +123,19 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
           assert.strictEqual(await off.getAttribute("title"), T.timers.cancelOff)
           await walk.press("x")
           await walk.page.getByText(T.timers.cancelOff, { exact: true }).first().waitFor({ timeout: 10_000 })
+        }
+        if (t.tab === "graph") {
+          // (ticket 550: the static edges, each labelled by its kind, the empty kind said so, beside the neighbours)
+          assert.isAbove(await walk.page.locator(`${TAB} [data-row]`).count(), 0, "the runtime neighbours stay")
+          const S = T.graph.statics
+          const part = walk.page.locator(`${TAB} [data-part="static-graph"]`)
+          assert.include(await part.textContent(), S.caption("cart"))
+          for (const kind of ["functions", "calls", "creates", "core"] as const) {
+            assert.strictEqual((await part.locator(`dt[data-kind="${kind}"]`).textContent())?.trim(), S.kinds[kind])
+            const names = await part.locator(`dd[data-kind="${kind}"] li`).allTextContents()
+            if (STATIC[kind].length === 0) assert.strictEqual((await part.locator(`dd[data-kind="${kind}"]`).textContent())?.trim(), S.none(kind))
+            else assert.deepStrictEqual(names, [...STATIC[kind]], kind)
+          }
         }
         if (t.tab === "modes") {
           // (v: the path as a list, as a screen reader reads it: a list, named, of its modes)

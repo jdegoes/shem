@@ -397,6 +397,10 @@ ${Array.from({ length: WANT_MOST }, (_, i) => i + 1).map((n) => `.invocations co
 .detailtab .cards { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
 .detailtab .frame-card { border: 1px solid ${v("line2")}; border-radius: var(--radius-sm); padding: var(--space-5) var(--space-6); background: ${v("surface")}; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .detailtab .frame-head { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
+.detailtab .statics { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: var(--space-3) var(--space-6); margin: 0; }
+.detailtab .statics dt, .detailtab .statics dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.detailtab .statics .names { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+.detailtab .placeholder.t-gold { color: ${v("gold")}; } .detailtab .placeholder.t-rose { color: ${v("rose")}; }
 .detailtab .frame-head .grow { flex: 1; }
 .detailtab .seg { display: inline-flex; gap: var(--space-2); }
 .detailtab .seg .on { border-color: ${v("clay")}; }

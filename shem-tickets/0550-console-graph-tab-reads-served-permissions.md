@@ -1,15 +1,15 @@
 ---
 id: 550
 title: "Console: the Graph tab reads the type's static graph from `GET /<actor>?permissions` (ticket 512)"
-state: open
+state: closed
 kind: feature
 area: [console, console-web, console-tui]
-assignee: unassigned
+assignee: console-graph-permissions-550
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1267]
+resolution: fixed
+closed_by: console-graph-permissions-550
 ---
 
 ## Problem
@@ -61,3 +61,55 @@ wakes no actor (decision 1181, provisional).
   rows passing (main-18, via the coordinator). So the integration case
   runs against live Golem through the package's throwaway server, not
   only the stub. The stub stays, for the 501 and empty-list cases.
+- 2027-01-01: fail-first, both through the runner.
+  - Unit, `test/unit/graph-reader.test.ts`: the real client over a
+    fetch that answers `?permissions` (all four kinds, an all-empty
+    type, a 501 with `instead`, a 404). On main fe81f4c72, `--properties
+    --changed origin/main --tiers "unit (full budgets),golem actor
+    detail"` (pid 65799, exit 1): all 4 failed, the reader answering
+    `{ _tag: 'Unserved', ticket: 512 }`. The run stopped at that tier,
+    so the Golem case ran on its own next.
+  - Live Golem, a case in `test/golem/actor-detail.test.ts` (the
+    "golem actor detail" tier: a throwaway server of shem-golem's
+    harness, its log kept). It reads shem-golem's `graphy`, whose
+    graph has every kind, and compares the reader with the router's
+    own `GET /graphy?permissions`. On main eec17f7a8, `--properties
+    --changed origin/main --tiers "golem actor detail"` (pid 35885,
+    exit 1): the route answered 200 with all four kinds non-empty, and
+    the reader `{ _tag: 'Unserved', ticket: 512 }`.
+
+  `evidence/ticket-550/fail-first-{unit,golem}.txt` and the server's
+  log, `fail-first-golem-server.log.gz`. An earlier launch (pid
+  64694) named no tier the run has (`unit` is `unit (full budgets)`
+  under properties) and exited 2 before taking the lock.
+- 2027-01-01: the sample apps. The shop's types (shem dev, the
+  integration tier) declare no calls, creates, functions or core, so
+  their graph is four empty lists. The integration case over shem dev
+  (`test/integration/actor-tabs.test.ts`) checks the order's tab
+  against shem dev's own `GET /order?permissions`: each kind labelled,
+  and each empty one said declared none. A type whose graph has every
+  kind is covered live on Golem (`graphy`) and in the web walk, whose
+  played stub answers the cart's `?permissions` with three kinds and
+  one empty.
+- 2027-01-01: the fix (decision 1267). `ShemClient.permissions` reads
+  the route, and `LoadGraph` answers it. `staticGraphOf` draws the
+  four kinds, each labelled, or a note: Shem's words with `instead`
+  for a 501 (gold), an unknown type or an older Shem (rose), or
+  "reading" until it answers. The web Graph tab draws it in a card
+  beside the neighbours' card. Nothing on the tab is degraded now.
+  Ticket 351's terminal Graph tab isn't built, so its Log is handed
+  the reader. Expected says a 501 "stays degraded". Here it stays in
+  the static card as its gold note, in Shem's words with `instead`,
+  rather than in the tab's list of what is missing. It is the only
+  part that cannot be read, and the card is where it would be drawn.
+- 2027-01-01: the runs, on main a1cfbc215 (with ticket 520), all
+  through the runner.
+  - `--changed origin/main` (pid 65291, exit 0): unit, integration
+    (the shop's order over shem dev), web (the actor-tabs walk at 1280
+    and 760, layout checks holding), tui and parity.
+  - `--properties --changed origin/main` (pid 32616, exit 0): all
+    eight tiers, the live Golem `graphy` case included.
+  - The website's `npm test` passed: 42 pages, 0 broken links.
+
+  `evidence/ticket-550/{changed,properties}.runner.txt` and the Golem
+  server's log, `properties-golem-server.log.gz`. Closed.

@@ -62,6 +62,25 @@ export type ServedMethod = typeof ServedMethod.Type
 export const MethodList = Schema.Struct({ actor: Schema.String, methods: Schema.Array(ServedMethod) })
 export type MethodList = typeof MethodList.Type
 
+/** An actor type's static graph (`GET /<actor>?permissions`, Shem's ticket 512): what its implementation declares it
+ *  may reach, as `Actor.permissions` says it, each a sorted list of names. It is the graph at the level of types, not
+ *  keys or methods, read from the definition alone, so no actor is woken. */
+export const Permissions = Schema.Struct({
+  actor: Schema.String,
+  /** The functions it calls. */
+  functions: Schema.Array(Schema.String),
+  /** The actor types it calls. */
+  calls: Schema.Array(Schema.String),
+  /** The actor types it creates. */
+  creates: Schema.Array(Schema.String),
+  /** Shem's own services it uses (a timer's sleep, a function's clock). */
+  core: Schema.Array(Schema.String)
+})
+export type Permissions = typeof Permissions.Type
+/** The kinds of a static graph's edges, in the order the Graph tab draws them. */
+export const PERMISSION_KINDS = ["functions", "calls", "creates", "core"] as const
+export type PermissionKind = typeof PERMISSION_KINDS[number]
+
 /** A loop harness's spend, as its inspect carries it (Shem's ticket 513, decision 1182): its model steps against
  *  `limit`, its `maxSteps`, one entry per running prompt under its serving handle, and `prompts: []` while none runs.
  *  Other actors have no `spend` key. */

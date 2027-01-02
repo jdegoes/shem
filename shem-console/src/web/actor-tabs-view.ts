@@ -81,11 +81,18 @@ export const WebActorTabs = Html.component(ActorTabsLogic, { message: WebTabsMes
             h.tbody(t.rows.map((r) => row(r).children(r.cells.map((c, j) => cell(t, j, c)))))))))
       }
       case "Graph": {
-        const t = s.table
+        const t = s.table, g = s.statics
+        // (ticket 550: the type's static graph, each kind of edge labelled, beside the runtime neighbours)
+        const statics = h.div.key("static").attr("data-part", "static-graph").class("frame-card").children(headOf(g.caption),
+          g.note === null ? null : h.p.attr("role", "status").class("placeholder", g.note.tone !== "muted" && `t-${g.note.tone}`).children(g.note.text),
+          g.kinds.length === 0 ? null : h.dl.attrs({ "aria-label": g.caption }).class("statics").children(g.kinds.flatMap((k) => [
+            h.dt.key(`t-${k.kind}`).attr("data-kind", k.kind).class("caption").children(k.label),
+            h.dd.key(`d-${k.kind}`).attr("data-kind", k.kind).children(k.none !== null ? h.span.class("muted").children(k.none)
+              : h.ul.class("names").children(k.names.map((n) => h.li.key(n).children(h.code(n)))))])))
         return section.children(...probes, degraded, note, h.div.class("cards").children(h.div.key("graph").class("frame-card").children(headOf(s.self),
           s.empty !== null ? empty(s.empty) : hidden(t),
           s.empty !== null ? null : h.table.attrs({ "aria-label": copy.tabs.graph }).class("grid").children(cols(t), heads(t),
-            h.tbody(t.rows.map((r) => row(r).attr("data-opens", r.opens ? "true" : "false").children(r.cells.map((c, j) => cell(t, j, c)))))))))
+            h.tbody(t.rows.map((r) => row(r).attr("data-opens", r.opens ? "true" : "false").children(r.cells.map((c, j) => cell(t, j, c))))))), statics))
       }
       case "Agent": {
         if (!s.harness) return section.children(...probes, note, empty(s.empty))
