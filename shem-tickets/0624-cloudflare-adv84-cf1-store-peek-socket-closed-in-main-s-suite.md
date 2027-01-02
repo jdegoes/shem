@@ -31,8 +31,11 @@ That request is the test's long poll of what `start84` has stored
 (`test/store-peek.mjs` `until`, "start84's trigger sent"), made to the
 first Miniflare before the cut. A look is answered when the stored
 state changes, or after 1 s. This one had its socket closed by the
-other side, 2.6 s in. The check had not yet reached its cut, restart
-or verdict. The file ran 158.4 s, its longest silence 4.9 s. No open
+other side, 2.6 s in. The check makes this look in each of its two
+rounds (cut after the first send, then after a quarter); the output
+does not say which round it was. In either, the look comes before
+that round's cut, restart and verdict. The file ran 158.4 s, its
+longest silence 4.9 s. No open
 ticket names ADV84, store-peek or this error. Tickets 540 and 576
 (closed) fixed other "other side closed" cases.
 
