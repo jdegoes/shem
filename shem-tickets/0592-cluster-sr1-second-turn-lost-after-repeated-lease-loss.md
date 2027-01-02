@@ -1,6 +1,6 @@
 ---
 id: 592
-title: "Cluster: SR1's second turn is never applied when the runner loses its shard again after taking it back"
+title: "Cluster: SR1's call ends without its second turn's element when the runner loses its shard again after taking it back"
 state: open
 kind: bug
 area: [provider-cluster]
@@ -26,11 +26,12 @@ the client heard each element once, in order
 ```
 
 The client heard the first turn's 40 elements once each. It never heard
-`y1`: the second turn was never applied (the tally stayed 40, where a
-pass reaches 41). No element was heard twice. The diff's repeated lines
+`y1`, the second turn's element; the call ended without it 60 s later,
+and the tally then reached 41 (see the log below). No element was heard
+twice. The diff's repeated lines
 are the first turn's elements, which are all alike.
 
-The alone run's trace (`/Users/john/.tmp/t127/evidence-592/branch.log`):
+The alone run's trace (`code/shem-cluster/evidence/ticket-592/sr1-branch.log.gz`):
 
 - The shard was let go and taken back as the test plans (12.5 s).
 - Then the runner's writes of the actor were fenced: `~roomwait/<call>`
@@ -58,9 +59,10 @@ agent's suite, which took Cluster's lock as the land run released it.
 
 Inference, not verified: under disk load the runner's lock operations
 stall past the lease again after the take back, so the shard is lost
-and taken back repeatedly. One restart loses the parked second turn,
-and it is never applied. Whether main loses it too under the same load
-is not known: main passed its one run, under less lapsing.
+and taken back repeatedly. Across a restart the parked second turn's
+element is lost, and the call ends without it. Whether main loses it
+too under the same load is not known: main passed its one run, under
+less lapsing.
 
 ## To do
 
@@ -73,6 +75,40 @@ is not known: main passed its one run, under less lapsing.
 
 ## Evidence
 
-`/Users/john/.tmp/t127/evidence-592/`: `branch.log` (the failing alone
-run), `main.log`, `at-e78441795.log` and `at-8026f160c.log`. The suite's
-run is at `/Users/john/.tmp/t127/evidence-592/suite-cluster-test.log`.
+In `code/shem-cluster/evidence/ticket-592/`:
+
+- `sr1-branch.log.gz`: the failing alone run;
+- `sr1-main.log.gz`, `sr1-at-e78441795.log.gz` and
+  `sr1-at-8026f160c.log.gz`: the passing runs;
+- `suite-step38.txt.gz`: the suite's failing control, step 38 of
+  Cluster's npm test.
+
+## Log
+
+- 2027-01-01: was the second turn answered? The coordinator's rule: if
+  the client heard it accepted and it was then lost, this is a write
+  answered ok and lost, never listed as known, and it holds the
+  landing. If the client was still waiting, it is a hang. From the
+  test (`self-retake-run.ts`) and the log:
+  - The second turn is an element the client writes into its open
+    streaming call (`{ element: { count: 1 } }`). The call answers an
+    element only with what the turn emits, here `y`. There is no
+    per-element acknowledgement, so the client never hears the turn
+    accepted. What it hears is `y` or the call's end.
+  - The turn was received and parked ("parked 1") before the loss.
+  - The client read 40 lines (the first turn's elements) by 17.8 s,
+    then nothing for 60.2 s. At 78.0 s a 41st line came, and the
+    reading loop ended. That loop ends only with 41 lines and the
+    tally at 41, so the second turn's `add` was then computed.
+  - The 41st line was not an element: the elements were the 40 `x`
+    alone, with no `y1`. So it was the call's end. Its contents
+    (success, failure or interruption) are not in the log, because
+    the test prints none of it.
+  - So the turn was applied (the tally 41) and the client heard the
+    call end without the turn's element. If that end was a success, an
+    emitted element was lost from a call answered ok. If it was an
+    interruption, the client heard the outcome unknown, which the
+    streaming calls' law allows, and the failure is SR1's expectation
+    that the call goes on.
+  - Which it was is not in the log. A fail-first by latch has to print
+    the end. The coordinator rules on whether the landing waits.

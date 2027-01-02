@@ -44,6 +44,6 @@ no verdict. At ρ 0.88 the band is wider than a factor of 2.
 
 ## Logs
 
-- The branch's npm test:
-  `/Users/john/.tmp/t127/evidence-593/suite-cluster-test.log`.
-- Alone: `/Users/john/.tmp/t127/evidence-593/alone-ticket27-end.log`.
+In `code/shem-cluster/evidence/ticket-593/`:
+`suite-ticket27-end.txt.gz` (the branch's npm test) and
+`alone-ticket27-end.log.gz` (alone).
