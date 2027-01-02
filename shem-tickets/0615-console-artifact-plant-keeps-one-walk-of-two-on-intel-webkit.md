@@ -1,6 +1,6 @@
 ---
 id: 615
-title: "Console: the artifacts plant keeps one walk's files of two on Intel WebKit"
+title: "Console: the artifacts plant keeps one walk's files of two on Intel"
 state: open
 kind: bug
 area: [console, web]
@@ -75,3 +75,7 @@ walk's files are lost.
   steps. 591's check then covers multi-walk planted cases. The
   parent's assertion of each planted failure's reason stands on its
   own, whatever the cause.
+- 2027-01-02: the same failure on Intel Firefox in the same run (job
+  164945572840): the same assertion, with the parent at 81.3 s. So it
+  comes from the Intel runner, not from WebKit, which fits the bound
+  reading. The title now says Intel.
