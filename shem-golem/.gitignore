@@ -9,3 +9,4 @@ node_modules/
 /golem-server-ports*.yaml
 # scripts/own-server-check.mjs's probe script, removed after its run
 .own-server-check-*.sh
+.mut/
