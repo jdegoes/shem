@@ -101,6 +101,13 @@ export const END_KEPT = 15 * 60_000
  *  `requestTimeout` covers receiving the request only. So 50 s: below 60 s by a margin for a proxy's own clock.
  *  `Http.provider`, the CLI and the MCP server attach again until the end. */
 export const ATTACH_BOUND = 50_000
+/** How long `GET /?events` stays silent before it sends a keep-alive, a blank line (ticket 561, decision 1186,
+ *  provisional). An idle application sends no event for as long as it is quiet, and what sits between a server and its
+ *  reader cuts a silent connection: proxies and load balancers at 60 s (nginx's `proxy_read_timeout`, AWS's
+ *  Application Load Balancer), Node's `fetch` at 300 s. 15 s is a quarter of the smallest, so a proxy misses three
+ *  before it would cut. Every reader of `?events` skips a blank line (the CLI's and the MCP server's `events`, the
+ *  console's). Only `?events` needs one: every call's answer ends within `ATTACH_BOUND`. */
+export const EVENTS_KEEPALIVE = 15_000
 /** The lease Shem's providers default to: Effect Cluster's shard lease as Shem sets it (shem-cluster's
  *  `shardingDefaults` reads it here), the slowest storage accepted (decision 430). Memory and SQLite have no lease and
  *  take the same where a bound is a lease (`RefusedTurnWait`), so one law has one default on every provider. */

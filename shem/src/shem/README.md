@@ -2718,6 +2718,16 @@ follow begins, so never a creation, whose key is new: ticket 265; no
 log line is written per call, decision 502); Effect Cluster has no
 stream of its events yet (ticket 262).
 
+An idle `?events` sends a blank line once it has sent nothing for 15 s
+(`EVENTS_KEEPALIVE`; ticket 561, decision 1186, provisional). Whatever
+sits between the server and its reader may cut a connection that stays
+silent: a proxy or load balancer often at 60 s, Node's `fetch` at
+300 s. The clock restarts with every line sent, and events that a
+scoped follow leaves out do not count. Every reader skips the blank
+line: `shem events`, the MCP server's `events` and the console. Only
+`?events` needs one, since every call's answer ends within
+`ATTACH_BOUND`.
+
 `GET /<actor>/<key>/history` is one actor's turns (`shem history`,
 below), behind the same gate, where the provider keeps a log of them.
 Golem's router reads the actor's agent's oplog through Golem's host

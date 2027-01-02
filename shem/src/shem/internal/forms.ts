@@ -26,7 +26,7 @@
  * and a method client (research/shem-actor-forms.md).
  */
 import { unavailableOf } from "./unavailable.js"
-import { ATTACH_BOUND, hasInputRoom } from "./bounds.js"
+import { ATTACH_BOUND, EVENTS_KEEPALIVE, hasInputRoom } from "./bounds.js"
 import { Cause, Context, Effect, Queue, Scope } from "effect"
 import { IdempotencyKey } from "../Idempotency.js"
 import { KeyGiven, keyedBy } from "./given.js"
@@ -214,6 +214,9 @@ export const AttachLeave = Context.Reference<Leave | undefined>("shem/internal/A
 /** How long `Http.handler`'s attach waits for its end before it answers "still running" (decision 517): `ATTACH_BOUND`,
  *  shorter only where a test provides it. */
 export const AttachBound = Context.Reference<number>("shem/internal/AttachBound", { defaultValue: () => ATTACH_BOUND })
+/** How long `Http.handler`'s `?events` stays silent before it sends a blank line (ticket 561): `EVENTS_KEEPALIVE`,
+ *  shorter only where a test provides it. */
+export const EventsKeepAlive = Context.Reference<number>("shem/internal/EventsKeepAlive", { defaultValue: () => EVENTS_KEEPALIVE })
 /** The caller went away: the invocation is interrupted, or, for an attach leaving at its bound, let go. */
 const goneAway = (port: InvocationPort, leave: Leave | undefined): void => { if (leave?.leaving === true) port.leave?.(); else port.interrupt() }
 const channelOf = (port: InvocationPort, key: string | undefined, found: (() => void) | undefined, leave?: Leave, keyed = false): Channel.Channel<unknown, unknown, unknown, unknown, unknown, unknown> =>

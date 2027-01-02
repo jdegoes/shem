@@ -1,15 +1,15 @@
 ---
 id: 561
 title: "Http: `?events` sends a keep-alive line when it has been idle"
-state: open
+state: closed
 kind: bug
 area: [shem, http]
-assignee: main-18
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1186]
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -61,3 +61,33 @@ covers a quiet body, not an answer whose headers come late.
 - 2027-01-01: filed by the console lead at the coordinator's request,
   from ticket 559's design. It is routed to main-18 through the
   coordinator, as Shem's server work is.
+- 2027-01-01: closed (agent-a19f). `Http.handler`'s `?events` sends a
+  blank line once it has sent nothing for 15 s (`EVENTS_KEEPALIVE` in
+  `internal/bounds.ts`; the seam `EventsKeepAlive` in
+  `internal/forms.ts`, as `AttachBound` is for attach; decision 1186,
+  provisional). Each line sent restarts the clock, and events a scoped
+  follow leaves out do not. Memory and SQLite are the providers that
+  serve `?events`; Cloudflare, Effect Cluster and Golem answer 501.
+  Other long-lived answers need none: a call's answer, a receiving
+  call's stream and an attach all end within `ATTACH_BOUND` (50 s).
+  The checks are in `test/events-keepalive.ts`, the interval shortened
+  to 300 ms:
+  - EK1: the bound is 15 s.
+  - EK2, EK3: an idle `?events` on memory and on SQLite sends only
+    blank lines, the first no sooner than the interval.
+  - EK4: a keep-alive comes only once the stream has been silent the
+    interval since its last line, and a follow scoped to one actor
+    keeps its keep-alives under another actor's traffic.
+  - EK5, EK6: `shem events --url` and the MCP server's `events`, over
+    `shem serve`'s own listener, answer the events after two
+    keep-alives and take no keep-alive for an event.
+
+  The console's readers (`src/core/client.ts`, `src/web/feeds.ts`)
+  skip blank lines the same way; a case of its own is the console
+  session's. Fail-first: the mutant `no-keepalive`, the route as on
+  main, fails EK2 with `an idle ?events on memory, a keep-alive: not
+  within 20000 ms (it sent "")`, kept at
+  `/Users/john/.tmp/agent-a19-logs/evidence/561-ek2-without-keepalive.txt`.
+  `test/events-keepalive-mutants.mjs` catches each of its five mutants
+  exactly. The guide and the website's HTTP reference name the
+  interval and why.

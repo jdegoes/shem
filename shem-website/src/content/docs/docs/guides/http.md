@@ -838,6 +838,15 @@ to it, which `shem events <actor> <key> --golem` follows (one agent,
 from when the follow begins, so not a creation: its key is new);
 Effect Cluster has no stream of its events yet.
 
+**Keep-alive.** When `?events` has sent nothing for 15 s, it sends a
+blank line (`\n`). A quiet application may send no event for hours,
+and a proxy or load balancer cuts a silent connection, often at 60 s
+(Node's `fetch` cuts one at 300 s). Each line sent restarts the
+15 s. A follow scoped to one actor counts only the lines it sends.
+`shem events`, the MCP server's `events` and the console skip blank
+lines; a reader of your own should too. No call needs this: every
+call's answer ends within 50 s ("still running").
+
 The laws: every line is a wire delivered after the request began, in
 the order each actor received it, and following changes nothing it
 observes (Shem's provider property suite runs the same model with and

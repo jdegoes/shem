@@ -83,7 +83,7 @@ const hmacOptions = (where: string, options: unknown): { readonly header: string
 }
 import type { ActorAvailableOf, FnAvailableOf, FunctionService, Provider } from "./internal/launch.js"
 import { fnKey, sameFunction, ShemProvider, sleepUntil, Unavailable, ReceiptNotFound } from "./internal/launch.js"
-import { AttachBound, AttachFound, AttachLeave, type Leave } from "./internal/forms.js"
+import { AttachBound, AttachFound, AttachLeave, EventsKeepAlive, type Leave } from "./internal/forms.js"
 import { reattaching, type Running } from "./internal/reattach.js"
 import { unavailableIn, unavailableOf, unconfirmedFields, UnavailableFields } from "./internal/unavailable.js"
 import { endStatus, unavailableEnd } from "./internal/end-status.js"
@@ -188,6 +188,8 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
     const provider: Provider = yield* Effect.service(ShemProvider)
     // (how long one attach waits for its end before it answers "still running", decision 517: `ATTACH_BOUND`)
     const attachBound = yield* Effect.service(AttachBound)
+    // (how long `?events` stays silent before it sends a blank line, ticket 561: `EVENTS_KEEPALIVE`)
+    const keepAlive = yield* Effect.service(EventsKeepAlive)
     const actorDefs = definitions.filter((d): d is ActorDefinitionBase<any, any, any> => (d as { kind: string }).kind === "actor")
     const byName = new Map(actorDefs.map((d) => [d.name as string, d]))
     // functions, served at POST /fn/<name>
@@ -321,14 +323,26 @@ export const handler = <const Ds extends ReadonlyArray<ActorDefinitionBase<any, 
           : { error: `this server's provider (${provider.platform}) reports no events`, unsupported: "events", instead: "a provider that reports its events (memory, SQLite)" })
       const encoder = new TextEncoder()
       let fiber: Fiber.Fiber<void> | undefined
-      const stop = () => { if (fiber !== undefined) { const f = fiber; fiber = undefined; Effect.runFork(Fiber.interrupt(f)) } }
+      // (the keep-alive: a blank line once the stream has sent nothing for `keepAlive` ms, its clock restarted by every
+      // line it sends; cleared when the stream ends, ticket 561)
+      let quiet: ReturnType<typeof setTimeout> | undefined
+      const hush = () => { if (quiet !== undefined) { clearTimeout(quiet); quiet = undefined } }
+      const stop = () => { hush(); if (fiber !== undefined) { const f = fiber; fiber = undefined; Effect.runFork(Fiber.interrupt(f)) } }
       const body = new ReadableStream<Uint8Array>({
         // (subscribed before the answer is returned: every event after the request is in it)
         start: (controller) => {
+          const blank = encoder.encode("\n")
+          const arm = () => { quiet = setTimeout(() => { quiet = undefined; send(blank) }, keepAlive) }
+          const send = (bytes: Uint8Array) => {
+            hush()
+            try { controller.enqueue(bytes) } catch { return }
+            arm()
+          }
           fiber = Effect.runFork(Stream.runForEach(events, (e) => Effect.sync(() => {
             const line = eventLine(e, Date.now())
-            if (inEventScope(line, scope)) controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`))
-          })).pipe(Effect.ensuring(Effect.sync(() => { try { controller.close() } catch { /* cancelled already */ } }))))
+            if (inEventScope(line, scope)) send(encoder.encode(`${JSON.stringify(line)}\n`))
+          })).pipe(Effect.ensuring(Effect.sync(() => { hush(); try { controller.close() } catch { /* cancelled already */ } }))))
+          arm()
           signal.addEventListener("abort", stop, { once: true })
         },
         cancel: stop
