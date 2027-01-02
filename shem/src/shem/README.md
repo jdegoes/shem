@@ -3540,7 +3540,10 @@ shem skill --path                              # the skill for coding agents' fo
   long the application is quiet: the console's request for it has no
   body timeout, where Node's and Bun's `fetch` end a body silent for
   300 s. One that ends anyway is asked again after 1, 2, 4, 8 and 16 s,
-  each answered try starting the waits over. `?events` keeps no history,
+  each answered try starting the waits over; so is one answered with a
+  5xx other than 501, a proxy's 502 or a server's 503 (ticket 574),
+  whose words `lost` then gives. A 501 (not served) or a 4xx is an
+  answer, as on every other request. `?events` keeps no history,
   so once the stream is heard again the state reads `● connected · not
   shown 10:02:01–10:02:09 UTC` (from the loss to the answer; the web
   chip's title says it in full): the wires delivered in between are not

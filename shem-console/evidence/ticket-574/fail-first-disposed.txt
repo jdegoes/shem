@@ -1,0 +1,6 @@
+# the layer-closing case against the 574 branch's client.ts before scopedEvents (git show HEAD:src/core/client.ts)
+     × the client's layer closing while a 5xx is waiting to be asked again ends the stream: no more asked, nothing written after 711ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: the reader ended: Failure(Cause([Die(Error: Cannot access Atom {
+}: registry is disposed)])): expected false to be true
+      Tests  1 failed | 4 passed (5)

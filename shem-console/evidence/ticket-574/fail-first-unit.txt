@@ -1,0 +1,46 @@
+# ticket 574 fail-first (unit) on main d54c1b96b's src
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/ff347/code/shem-console
+
+ ❯ |unit| test/unit/events-down.test.ts (4 tests | 2 failed) 36ms
+   ❯ an events stream answered 5xx is down, not connected (ticket 574) (4)
+     × a 502: reconnecting while it is asked again, then lost with what it said 32ms
+     × a 503: reconnecting while it is asked again, then lost with what it said 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |unit| test/unit/events-down.test.ts > an events stream answered 5xx is down, not connected (ticket 574) > a 502: reconnecting while it is asked again, then lost with what it said
+ FAIL  |unit| test/unit/events-down.test.ts > an events stream answered 5xx is down, not connected (ticket 574) > a 503: reconnecting while it is asked again, then lost with what it said
+AssertionError: asked once, then after each of the two waits: expected 1 to equal 3
+
+- Expected
++ Received
+
+- 3
++ 1
+
+ ❯ test/unit/events-down.test.ts:38:14
+     36|       const f = yield* follow(status, { error: `upstream ${status}` })
+     37|       assert.isTrue(Exit.isFailure(f.exit), "the stream fails after th…
+     38|       assert.strictEqual(f.asked.length, 3, "asked once, then after ea…
+       |              ^
+     39|       assert.deepStrictEqual(f.seen, ["connecting", "reconnecting", "l…
+     40|       assert.include(f.now.message ?? "", `${status}`)
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1618:38
+ ❯ FiberImpl.succeedWith node_modules/effect/src/internal/effect.ts:826:30
+ ❯ ~effect/Effect/failureCont node_modules/effect/src/internal/effect.ts:3955:20
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:657:20
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 2 passed (4)
+   Start at  21:49:38
+   Duration  583ms (import 85%, tests 9%, transform 5%, worker 1%)
+
+# exit 1

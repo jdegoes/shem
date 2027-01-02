@@ -50,7 +50,7 @@ const start = async () => {
   const http = ShemClient.make({ connection: session.connection, base: session.base, credentials: "same-origin", cache: "no-store" })
   const client = Layer.effect(ShemClient.ShemClient, Effect.gen(function*() {
     const registry = yield* AtomRegistry.AtomRegistry
-    return ShemClient.tracked({ ...http, events: sseEvents(session.events, ShemClient.streamHooks(registry)) }, registry)
+    return yield* ShemClient.scopedEvents(ShemClient.tracked({ ...http, events: sseEvents(session.events, ShemClient.streamHooks(registry)) }, registry))
   }))
   BrowserHost.mount(
     WebConsole,

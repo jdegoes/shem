@@ -1,0 +1,38 @@
+# ticket 574 fail-first (walk) on main d54c1b96b's src
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/ff347/code/shem-console
+
+ ❯ |web| test/system/web/events-down.walk.ts (2 tests | 2 failed) 21408ms
+   ❯ an events stream answered 5xx (ticket 574) (2)
+     × a 502: the chip reads reconnecting, not connected, while the list's reads answer 8467ms
+     × a 503: the chip reads reconnecting, not connected, while the list's reads answer 8477ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |web| test/system/web/events-down.walk.ts > an events stream answered 5xx (ticket 574) > a 502: the chip reads reconnecting, not connected, while the list's reads answer
+ FAIL  |web| test/system/web/events-down.walk.ts > an events stream answered 5xx (ticket 574) > a 503: the chip reads reconnecting, not connected, while the list's reads answer
+AssertionError: the chip read ["● connected"]: expected false to be true
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ test/system/web/events-down.walk.ts:49:16
+     47|         }
+     48|         // (the list's reads may answer before the stream's 5xx does: …
+     49|         assert.isTrue(seen.at(-1)!.startsWith(copy.connection.reconnec…
+       |                ^
+     50|       } finally { await w.close() }
+     51|     }, 60_000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  21:49:39
+   Duration  22.01s (tests 98%, import 2%)
+
+# exit 1

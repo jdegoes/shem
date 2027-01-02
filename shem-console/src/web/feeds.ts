@@ -22,7 +22,7 @@
  *   body silent for 300 s, and a quiet application's stream says nothing for as long as it is quiet.
  */
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { kindOf, RETRY_MS } from "../core/client.ts"
+import { downStatus, kindOf, RETRY_MS, said } from "../core/client.ts"
 import { copy } from "../core/copy.ts"
 import { streamInit } from "../shared/streams.ts"
 import type { Held } from "./sessions.ts"
@@ -163,11 +163,14 @@ export const feeds = (options: FeedOptions = FEED_DEFAULTS) => {
         failed = { status: null, message: copy.web.backend.didNotAnswer(held.url, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!) }
       }
       if (signal.aborted) return
-      if (answer !== undefined) {
-        if (answer.status !== 200 || answer.body === null) {
-          const text = await answer.text().catch(() => "")
-          return end(feed, { kind: kindOf(answer.status), status: answer.status, message: text.slice(0, 300) })
-        }
+      if (answer !== undefined && (answer.status !== 200 || answer.body === null)) {
+        const text = await answer.text().catch(() => "")
+        // (a 5xx but 501 is the stream down, not Shem's no: asked again, as a lost one is; ticket 574)
+        if (!downStatus(answer.status)) return end(feed, { kind: kindOf(answer.status), status: answer.status, message: text.slice(0, 300) })
+        if (signal.aborted) return
+        failed = { status: answer.status, message: copy.client.streamLost(copy.client.answered(answer.status, said(text))) }
+        lost ??= { at: Date.now(), tries: 0 }
+      } else if (answer !== undefined) {
         if (lost !== null) {
           feed.reconnecting = null
           tell(feed, named("resumed", { from: lost.at, to: Date.now() }))

@@ -805,6 +805,11 @@ export const copy = {
     notJson: (text: string) => `not JSON: ${text}`,
     noRestart: (url: string) => `${url} is not a shem serve or dev: a deployment has no restart route`,
     streamLost: (why: string) => `the events stream was lost: ${why}`,
+    /** The events streams a closing client interrupted that had not ended in time (ticket 574), by address. */
+    streamsNotEnded: (ms: number, urls: ReadonlyArray<string>) =>
+      `${urls.length === 1 ? "an events stream" : `${urls.length} events streams`} did not end within ${ms} ms of the client closing: ${urls.join(", ")}`,
+    /** What an events stream's 5xx said (ticket 574): the status and the body's one line. */
+    answered: (status: number, said: string) => `it answered ${status}: ${said}`,
     /** Why a stream that Shem closed ended (both readers, ticket 559; the backend's 502 too). */
     streamEnded: "Shem ended it",
     notAnEvent: (why: string) => `an events line that is no event: ${why}`,

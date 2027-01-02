@@ -1,0 +1,5 @@
+# the deaf-stream case against the branch's scopedEvents before the bound (git show HEAD:src/core/client.ts; its second argument ignored)
+     × a stream that does not end when the client closes is a defect naming it, and the close does not wait on it 3007ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+AssertionError: the close returned in 2981 ms: expected 2981 to be below 1000
+      Tests  1 failed | 5 passed (6)

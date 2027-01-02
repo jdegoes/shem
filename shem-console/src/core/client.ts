@@ -11,7 +11,7 @@
  * command sends: `POST /<actor>` (create), `POST /<actor>/<key>/<method>` (call), `.../receipts` (submit),
  * `.../receipts/<handle>/cancel` (cancel) and `.../timers/<id>/cancel` (a timer's cancel).
  */
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
 import { copy } from "./copy.ts"
@@ -109,8 +109,13 @@ const firstLine = (u: unknown): string => String((u as { message?: unknown })?.m
 export const kindOf = (status: number): ShemError["kind"] =>
   status === 401 || status === 403 || status === 400 || status === 409 || status === 422 ? "refused" : status === 404 ? "not-found" : status === 501 || status === 405 ? "unsupported" : "bad-answer"
 
+/** Whether an events stream's answer is the stream down rather than Shem's no (ticket 574): a 5xx but 501 (a proxy's
+ *  502, a server's 503). It is asked again, as a lost stream is, and read lost after the tries; a 501 or 405 (not
+ *  served) and a 4xx are answers, as on every other request. */
+export const downStatus = (status: number): boolean => status >= 500 && status !== 501
+
 /** A Shem error body's one line: `{"error": "..."}` or `{"error": {...}}`, else the text. */
-const said = (text: string): string => {
+export const said = (text: string): string => {
   try {
     const body = JSON.parse(text) as { error?: unknown; instead?: unknown }
     const error = typeof body.error === "string" ? body.error : JSON.stringify(body.error ?? body)
@@ -220,6 +225,8 @@ export const make = (options: HttpOptions): ShemClientShape => {
           const response = asked.success
           if (response.status !== 200 || response.body === null) {
             const text = yield* Effect.promise(() => response.text().catch(() => ""))
+            // (a 5xx but 501 is the stream down: asked again, then lost with Shem's words; ticket 574)
+            if (downStatus(response.status)) return again(new ShemError({ kind: "unreachable", status: response.status, message: copy.client.streamLost(copy.client.answered(response.status, said(text))) }), lost)
             return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
           }
           const body = response.body
@@ -333,6 +340,39 @@ export const readOnly = (client: ShemClientShape): ShemClientShape => {
   return { ...client, create: off, call: off, submit: off, cancel: off, cancelTimer: off }
 }
 
+/** `client` whose events streams end with the scope it is built in (ticket 574). A host builds its client in a layer
+ *  over its `AtomRegistry`, so that scope closes before the registry is disposed: each stream still open then, with
+ *  a wait to ask it again and the request it has open, is interrupted, and the scope closes once all have ended. A
+ *  stream asked after that is empty. None is left asking Shem, or writing to the registry, for a view that is gone.
+ *  A stream that has not ended `endMs` after it was interrupted (default 5 s) is a defect, naming its address, and the
+ *  scope closes with it rather than waiting on. */
+export const scopedEvents = (client: ShemClientShape, endMs = 5_000) => Effect.gen(function*() {
+  const closed = yield* Deferred.make<void>()
+  const open = new Map<number, string>()
+  let next = 0
+  let idle: Deferred.Deferred<void> | undefined
+  yield* Effect.addFinalizer(() => Effect.gen(function*() {
+    yield* Deferred.succeed(closed, undefined)
+    if (open.size === 0) return
+    const ending = yield* Deferred.make<void>()
+    idle = ending
+    const ended = yield* Deferred.await(ending).pipe(Effect.timeoutOption(`${endMs} millis`))
+    if (Option.isNone(ended)) return yield* Effect.die(new Error(copy.client.streamsNotEnded(endMs, [...open.values()])))
+  }))
+  const events: ShemClientShape["events"] = (scope) => Stream.suspend(() => {
+    if (Deferred.isDoneUnsafe(closed)) return Stream.empty
+    const id = next++
+    open.set(id, `${client.connection.url}/?events${scope.actor === undefined ? "" : `&actor=${scope.actor}`}${scope.key === undefined ? "" : `&key=${scope.key}`}`)
+    return client.events(scope).pipe(
+      Stream.interruptWhen(Deferred.await(closed)),
+      Stream.ensuring(Effect.suspend(() => {
+        open.delete(id)
+        return open.size === 0 && idle !== undefined ? Deferred.succeed(idle, undefined) : Effect.void
+      })))
+  })
+  return { ...client, events }
+})
+
 /** `http`, tracked: the Layer both hosts provide (with an `AtomRegistry`). */
 /** What an events stream answered tells the connection Atom: connected, and its events served, though nothing has
  *  arrived on it yet (a quiet application's stream is still `events on`, ticket 195). */
@@ -357,11 +397,11 @@ export const httpTracked = (options: HttpOptions): Layer.Layer<ShemClient, never
   Layer.effect(ShemClient, Effect.gen(function*() {
     const registry = yield* AtomRegistry.AtomRegistry
     const hooks = streamHooks(registry)
-    const client = tracked(make({
+    const client = yield* scopedEvents(tracked(make({
       ...options,
       opened: () => { options.opened?.(); hooks.opened() },
       reconnecting: (message) => { options.reconnecting?.(message); hooks.reconnecting(message) },
       resumed: (gap) => { options.resumed?.(gap); hooks.resumed(gap) }
-    }), registry)
+    }), registry))
     return options.connection.readOnly === true ? readOnly(client) : client
   }))

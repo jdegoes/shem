@@ -1006,8 +1006,10 @@ console last heard from Shem.
 The connection's chip says `● connected`, or `◌ reconnecting` while an
 events stream that ended is asked again. An events stream stays open
 however long your application is quiet. When it ends anyway (Shem
-restarted, the socket failed, a proxy cut it), the console asks again
-after 1, 2, 4, 8 and 16 seconds. Once it is heard again, the chip reads
+restarted, the socket failed, a proxy cut it), or is answered with a
+5xx such as a proxy's 502 or a server's 503, the console asks again
+after 1, 2, 4, 8 and 16 seconds. A 501 means the stream is not served
+there, and is not asked again. Once it is heard again, the chip reads
 `● connected · not shown 10:02:01–10:02:09 UTC`: Shem's events stream
 keeps no history, so the wires it delivered between the loss and the
 reconnect are not shown in the live views. Reload a list to read what
