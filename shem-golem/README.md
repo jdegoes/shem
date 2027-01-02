@@ -93,7 +93,9 @@ the server, the generator and the deploy), `scripts/cli-init.mjs`
 (CLI-INIT-GL4: the standalone component built with `golem build`) and,
 on a server, `scripts/cli-local-golem.mjs` (CLI-GLS1 to GLS3 with
 `--golem-server`, in the deploy part on its run's server; CLI-GLS4, a
-throwaway server, when the script is run alone).
+throwaway server, when the script is run alone). It says each command
+as it starts and ends, with its time, so a run stopped for silence
+names the command it was in (ticket 545).
 
 ## Permission cards
 

@@ -17,6 +17,10 @@
 //   node scripts/golem-server.mjs -- node scripts/cli-local-golem.mjs
 //   node scripts/cli-local-golem.mjs
 // Needs the core built (`npm run build` in ../shem). Prints `ok - <name>` or `not ok - <name>`; exits non-zero on any.
+// Each command it runs says so as it starts and as it ends, with its time (`# cli-local-golem: ...`, ticket 545): a
+// run stopped by the runner's silence deadline (scripts/progress.mjs) names the command it was in, so a stuck one is
+// told from a slow one. (Before, it printed nothing until a whole check ended: CLI-GLS1's six commands, about 40 s
+// each under the deploy part's load, were stopped as hung after 4 minutes of silence while every one was answered.)
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
@@ -37,13 +41,20 @@ const app = join(tmp, "agents")
 const its = join(app, "node_modules", "shem", "bin", "shem.mjs")
 const lines = (text) => text === "" ? [] : text.replace(/\n$/, "").split("\n")
 const outputs = outputSchema()
+const t0 = Date.now()
+const secs = (ms) => (ms / 1000).toFixed(1)
+/** A stage of the check, said (a `#` line, which the runner's silence deadline counts as progress). */
+const stage = (text) => console.log(`# cli-local-golem: ${text} (${secs(Date.now() - t0)} s in)`)
+const named = (command, args) => `${command === process.execPath ? "node" : command} ${args.map((a) => a === its || a === core ? "shem" : a).join(" ")}`.slice(0, 160)
 const run = (command, args, options = {}) => new Promise((done, fail) => {
+  const began = Date.now(), what = named(command, args)
+  stage(`${what}: started`)
   const child = spawn(command, args, { cwd: options.cwd ?? app, env: { ...process.env, ...options.env } })
   let out = "", err = ""
   child.stdout.on("data", (b) => { out += b })
   child.stderr.on("data", (b) => { err += b })
   child.stdin.end(options.input ?? "")
-  child.on("close", (code) => { const r = { code: code ?? -1, out: lines(out), err: lines(err) }; if (!options.shem) return done(r); try { assertOutput(outputs, options.shem, r); done(r) } catch (e) { fail(e) } })
+  child.on("close", (code) => { stage(`${what}: exited ${code} after ${secs(Date.now() - began)} s`); const r = { code: code ?? -1, out: lines(out), err: lines(err) }; if (!options.shem) return done(r); try { assertOutput(outputs, options.shem, r); done(r) } catch (e) { fail(e) } })
 })
 const shem = (args, options = {}) => run(process.execPath, [its, ...args], { ...options, shem: args })
 const npm = async (...args) => {
@@ -67,8 +78,10 @@ await npm("run", "build")
 if (harness) {
   const on = ["--provider", "golem-local", "--golem-server", server]
   await check("CLI-GLS1 on golem-local (--golem-server), call, create, submit and trigger print and exit as on memory, keys and handles aside (criterion 3)", async () => {
-    for (const args of [["call", "counter", '{"start":1}', "add", "by:=2"], ["call", "fn/greet", "name=Ada"], ["create", "counter", "start:=5"],
-      ["submit", "counter", '{"start":10}', "add", "by:=5"], ["trigger", "fn/greet", "name=Later"], ["call", "nosuch", "null", "x"]]) {
+    // (keys unique to this run: a fixed {"start":1} answered 5, not 3, on a server where another check had added 2 first)
+    const n = Date.now() % 1_000_000_000
+    for (const args of [["call", "counter", `{"start":${n}}`, "add", "by:=2"], ["call", "fn/greet", "name=Ada"], ["create", "counter", "start:=5"],
+      ["submit", "counter", `{"start":${n + 1}}`, "add", "by:=5"], ["trigger", "fn/greet", "name=Later"], ["call", "nosuch", "null", "x"]]) {
       const onMemory = await shem([...args, "--provider", "memory"])
       const onGolem = await shem([...args, ...on])
       assert.deepEqual([onGolem.code, same(onGolem.out)], [onMemory.code, same(onMemory.out)], `${args.join(" ")}: stdout and exit code (stderr ${JSON.stringify(onGolem.err)})`)
@@ -90,9 +103,11 @@ if (harness) {
     let said = ""
     child.stderr.on("data", (b) => { said += b })
     const ended = new Promise((done) => child.on("close", (code) => done(code)))
+    stage("shem serve: started")
     try {
       for (const t0 = Date.now(); !existsSync(ports); await new Promise((r) => setTimeout(r, 200)))
         if (Date.now() - t0 > 600_000 || child.exitCode !== null) throw new Error(`serve did not start: ${said}`)
+      stage("shem serve: its ports file written")
       const info = JSON.parse(readFileSync(ports, "utf8"))
       assert.deepEqual([info.provider, info.store], ["golem-local", server], "the ports file names the provider and its server")
       const made = await shem(["create", "counter", "start:=5", "--url", info.url])

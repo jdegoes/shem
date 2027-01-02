@@ -1,15 +1,15 @@
 ---
 id: 545
 title: "Golem: cli-local-golem printed no line for 4 minutes in the deploy part and was stopped as hung"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-aaa7914e7a311b36e
 created: 2027-01-01
 updated: 2027-01-01
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -57,3 +57,15 @@ its own words.
 
 - 2027-01-01: filed from ticket 504's live row, where it is not in
   504's reach (cli-local-golem makes no scratch copy).
+- 2027-01-01: fail-first (`t126-logs/t545/ff`): main's check was stopped
+  as hung at 1 minute's silence; the new one said each command's start
+  and end, no silence near a minute. Each golem-local command took 21
+  to 26 s, nearly all of it a deploy of the unchanged app (21.9 s),
+  filed as ticket 558. Its CLI-GLS1 failed there only because both
+  checks shared one server and its fixed key (`counter {"start":1}`
+  answered 5, main's copy having added 2 first). GLS1's counter keys
+  are now unique to the run (the coordinator). Its live row is the new
+  check alone on a fresh server (`t126-logs/t545/alone`).
+- 2027-01-01: the live row passed, 22:27:55 to 22:33:20 under the suite
+  lock: CLI-GLS1, GLS2 and GLS3 ok, each command's start and end said.
+  Closed. The redeploy on every command stays with ticket 558.
