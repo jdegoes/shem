@@ -4,7 +4,8 @@
 //   steer does nothing). After GD8's first look its slots are still its 1 s, and GD8 fails as such: by its verdict
 //   it could not, since a probe kept at its slots reached one late, at a lower ρ (r313-r1's unlocked batch).
 // - `stops-early`: the probe stops sampling 3 s in (its slot set past the run), a probe that stops before its estimate
-//   is tight enough to judge the bound. It must give no verdict, and fail.
+//   is tight enough to judge the bound. GD8 must say it stopped (ticket 620: judged by its floors at the deadline, it
+//   was a no-verdict at floors of 81 ms).
 // - `extend-never`: a crash test too sparse for a verdict never extends its span (`extendWhileSparse` returns at
 //   once). GD9's stand-in, sparse for 3 rounds, is extended none.
 // - `cap-ignored`: the extension has no cap, so one that never reaches a verdict runs on. GD9's stand-in runs past its
@@ -40,7 +41,11 @@
 // Ticket 612's, on GD8's judgement of its verdict (GD13, run alone):
 // - `verdict-reread`: GD8 asks the probe again after its loop, as before, not judging the verdict its loop read. A
 //   verdict lost as soon as it is given then reads as none (GD13: "no verdict").
-// GD8, GD12 and GD13 share one body, so a mutant of GD8's steering fails all three.
+// Ticket 620's, on GD8's judgement of a probe that stops (GD14, run alone):
+// - `quiet-ignored`: GD8 no longer fails a probe that stopped sampling, as before: judged at the deadline by the
+//   samples its floors allowed, a probe stopped is judged as none given or as its floors' shortfall (GD14: "not as
+//   stopped").
+// GD8, GD12, GD13 and GD14 share one body, so a mutant of GD8's steering fails all four.
 // Run after `npm run build`: node test/gates-derive-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -58,7 +63,8 @@ const targets = { gatesDerive: { test: "dist/test/gates-derive.js", check: "GD8"
   gatesDerive7: { test: "dist/test/gates-derive.js", check: "GD7", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD7" } },
   gatesDerive11: { test: "dist/test/gates-derive.js", check: "GD11", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD11" } },
   gatesDerive12: { test: "dist/test/gates-derive.js", check: "GD12", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD12" } },
-  gatesDerive13: { test: "dist/test/gates-derive.js", check: "GD13", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD13" } } }
+  gatesDerive13: { test: "dist/test/gates-derive.js", check: "GD13", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD13" } },
+  gatesDerive14: { test: "dist/test/gates-derive.js", check: "GD14", style: "tap", env: { SHEM_GATES_DERIVE_ONLY: "GD14" } } }
 const STEER = "const next = now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2);"
 const EXTEND = "while (gauge.sparse()) {"
 const CAP = "if (performance.now() - began >= cap)"
@@ -74,6 +80,7 @@ const MARGIN_Q = "sorted[Math.ceil(${1 - PROBE_SHARE} * sorted.length) - 1]"
 const DERIVE = "dist/test/gates-derive.js"
 const SHORT = "if (!verdict && allowed < nNow)"
 const NONE = "assert.ok(verdict, "
+const QUIET = "if (performance.now() - firedAt > quietMax)"
 const PURE_ASK = 'db.exec("rollback"); return 0'
 const SPARSE_GATE = "d.sparse ? base + (st.commits + st.hops) * W_MAX :"
 const mutants = [
@@ -81,7 +88,7 @@ const mutants = [
     expect: "never went below its 1000 ms (" },
   { name: "stops-early", target: "gatesDerive", file: GATES,
     edits: [[STEER, "const next = performance.now() - began > 3000 ? 1e9 : now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2);"]],
-    expect: "the probe gave no verdict" },
+    expect: "the probe stopped sampling" },
   { name: "extend-never", target: "gatesDerive9", file: GATES, edits: [[EXTEND, "while (false) {"]],
     expect: "was extended undefined round(s)" },
   { name: "cap-ignored", target: "gatesDerive9", file: GATES, edits: [[CAP, "if (performance.now() - began >= 1e9)"]],
@@ -104,7 +111,8 @@ const mutants = [
     expect: "the probe's own commits held 60 ms each, the probe measured ρ" },
   { name: "margin-max", target: "gatesDerive12", file: GATES, edits: [[MARGIN_Q, "Math.max(...lateness)"]], expect: "no verdict" },
   { name: "verdict-reread", target: "gatesDerive13", file: DERIVE, edits: [[SHORT, "if (gauge.sparse() && allowed < nNow)"], [NONE, "assert.ok(!gauge.sparse(), "]],
-    expect: "no verdict" }
+    expect: "no verdict" },
+  { name: "quiet-ignored", target: "gatesDerive14", file: DERIVE, edits: [[QUIET, "if (false)"]], expect: "not as stopped" }
 ]
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
@@ -120,6 +128,7 @@ const GD6 = "GD6 on a file another process holds for the middle half of each of 
 const GD11 = "GD11 on GD2's file with the probe's own commits held 60 ms each, as disk load holds them, the probe's ρ is the fraction of the time the lock was held, the probe's own holds with the other's, within 4 binomial σ"
 const GD12 = "GD12 GD8's probe with its sampler stalled 400 ms once, as a pause under load stalls it, still densifies and gives a verdict, its spin within its share"
 const GD13 = "GD13 GD8's probe whose verdict is lost as soon as it is given, as one at its band's edge can be, is judged on the verdict it gave"
+const GD14 = "GD14 GD8 judges a probe that stops sampling as stopped, whatever its floors allow"
 const EXACT = {
   "densify-never": [GD8, GD12, GD13],
   "stops-early": [GD8, GD12, GD13],
@@ -133,6 +142,7 @@ const EXACT = {
   "sparse-gate-estimate": [GD7],
   "sample-commits": [GD11],
   "margin-max": [GD12],
-  "verdict-reread": [GD13]
+  "verdict-reread": [GD13],
+  "quiet-ignored": [GD14]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster gates-derive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 240_000 }))

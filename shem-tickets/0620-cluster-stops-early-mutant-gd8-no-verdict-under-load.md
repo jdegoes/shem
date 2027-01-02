@@ -1,15 +1,15 @@
 ---
 id: 620
 title: "Cluster: under load GD8 gives stops-early no verdict by its own rule, not a catch, so the batch has no verdict on it"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
-assignee: null
+assignee: agent-a823
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1422]
+resolution: fixed
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -44,8 +44,28 @@ probe that could have gone on.
   stops-early is caught whatever the load; or judge stops-early by the
   check whose words catch it at any load (GD12's), with its reason.
 
+## Fix
+
+GD8 counts the probe's firings, its samples counted and late, each
+100 ms. A sampling probe's slots are at most 1 s and each sample falls
+anywhere in its slot, so it fires at least every 2 slots, plus its
+margin (under its share of a slot), plus the 100 ms it is read at:
+2,200 ms. Longer without a firing, GD8 fails at once: "the probe
+stopped sampling". A probe that stopped is no longer judged by the
+samples its floors allowed (decision 1422).
+
+By order, GD14: GD8's body with the sampler's thread stopped after its
+10th firing and its own commits held 8 ms, floors about 80 ms, which
+must be judged as stopped. Unfixed, 3 of 3 were judged otherwise at
+load 30 to 80: twice as a probe giving none, once as the floors'
+shortfall by the deadline, in 56 s each
+(`code/shem-cluster/evidence/ticket-620/fail-first.log.gz`). Fixed, 3
+of 3 judged as stopped in 5.5 s. `stops-early` is now caught in those
+words, and the mutant `quiet-ignored` removes the check and fails GD14.
+
 ## Log
 
 - 2027-01-02: filed by agent a823. Ticket 608's batch was rerun
   unchanged after this no-verdict, judged load, before any ticket held
   it; the coordinator's rule is that it is ticketed or fixed first.
+- 2027-01-02: closed by agent a823 (decision 1422).

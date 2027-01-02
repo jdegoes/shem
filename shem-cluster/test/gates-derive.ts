@@ -459,8 +459,8 @@ await check("GD7 a probe whose samples are too few for its σ says so, and its r
 }))
 
 // (GD8's body, and GD12's: the same check with the sampler stalled once, by order, ticket 608; and GD13's, its verdict
-// lost as soon as it is given, by order, ticket 612)
-const dense = (name: string, stall: number, lose = false) => check(name, Effect.gen(function* () {
+// lost as soon as it is given, by order, ticket 612; and GD14's, its sampler stopped, ticket 620)
+const denseBody = (stall: number, lose = false, commitHold = 0) => Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "dense.db")
   { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
@@ -498,7 +498,7 @@ const dense = (name: string, stall: number, lose = false) => check(name, Effect.
   // (the probe's commits and the contender's at \`synchronous = off\`: GD8 checks the steering, not the disk, which GD2
   // and GD3 measure. At \`full\`, under another suite's disk load, the probe's own commits held the lock 67 ms each and
   // its floor, their cost over its share, was 667 ms of its 1 s slots, ticket 457)
-  const real = probe(file, slot, 3, true, "off", 0, stall)
+  const real = probe(file, slot, 3, true, "off", commitHold, stall)
   // (GD13: once the probe has given a verdict, its gauge says sparse again, as a reading at the band's edge can the
   // next instant: `derive` reads the commits' rate from the log over the time elapsed, and the commit in flight, so a
   // verdict at the edge comes and goes with a frame written or a few ms passed. Ticket 612: at load 250 GD8's loop
@@ -531,10 +531,20 @@ const dense = (name: string, stall: number, lose = false) => check(name, Effect.
   // deadline, 7274 ms" where no deadline is under 10 s. GD13)
   let allowed = e0
   const floors: Array<number> = [gauge.floor()]
+  // (a probe that stopped sampling failed, said as such at once, ticket 620: judged at the deadline by the samples
+  // its floors allowed, it was a no-verdict whenever its floors were high, `stops-early` uncaught at floors of 81 ms.
+  // A sampling probe fires once a slot, counted or late, and its slots are at most `slot`; each sample falls anywhere
+  // in its slot, so two are at most two slots apart, and its timer fires at most its margin, under its share of a slot,
+  // past its time; read each 100 ms. No firing for longer is a probe that stopped)
+  const quietMax = 2 * slot + PROBE_SHARE * slot + 100
+  let fired = gauge.n() + gauge.late(), firedAt = performance.now()
   let verdict = !gauge.sparse()
   while (!verdict && performance.now() - t0 < deadline) {
     yield* Effect.sleep("100 millis")
     const f = Math.max(1, gauge.floor()); floors.push(f); allowed += 100 / f
+    const firings = gauge.n() + gauge.late()
+    if (firings !== fired) { fired = firings; firedAt = performance.now() }
+    if (performance.now() - firedAt > quietMax) assert.fail(`the probe stopped sampling: no sample fired in ${Math.round(performance.now() - firedAt)} ms, ${Math.round(performance.now() - t0)} ms in, where its slots, at most ${slot} ms, fire one at least every ${quietMax} ms (${fired} fired; ${gauge.own()})`)
     verdict = !gauge.sparse()
   }
   const took = performance.now() - t0
@@ -576,7 +586,8 @@ const dense = (name: string, stall: number, lose = false) => check(name, Effect.
   // (its spin within its share of a core, as its floor keeps it: the spin it counts is what it spends, GD12)
   assert.ok(gauge.spinShare() <= PROBE_SHARE, `the probe's spin took ${(100 * gauge.spinShare()).toFixed(1)}% of a core, over its share (${gauge.own()})`)
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} (${((rho - held) / sigma).toFixed(1)} σ), ${gauge.n()} samples (${Math.round(w.sum * w.sum / w.sq)} effective), ${n0} needed at ρ ${rho0.toFixed(2)}, a verdict in ${Math.round(took)} ms of its slots' ${Math.round(deadline)} ms; ${gauge.own()}`
-}).pipe(Effect.scoped))
+}).pipe(Effect.scoped)
+const dense = (name: string, stall: number, lose = false) => check(name, denseBody(stall, lose))
 await dense("GD8 a densifying probe starts at its own cost over its share, and on a file held 80% of the time gives a verdict where its 1 s slots could not", 0)
 // (GD12: one stall of the sampler's thread, 400 ms, as a pause under load gives, by order, ticket 608. Its margin, the
 // latest of the last 100 firings' lateness, then held its spin at a quarter of its slots for the next 100 firings, its
@@ -584,6 +595,22 @@ await dense("GD8 a densifying probe starts at its own cost over its share, and o
 // spin at 250 ms a sample, 25% of a core, for the rest of the run, and gave no verdict)
 await dense("GD12 GD8's probe with its sampler stalled 400 ms once, as a pause under load stalls it, still densifies and gives a verdict, its spin within its share", 400)
 await dense("GD13 GD8's probe whose verdict is lost as soon as it is given, as one at its band's edge can be, is judged on the verdict it gave", 0, true)
+// (GD14: a probe that stops sampling, by order, ticket 620: its sampler's thread stopped for good after its 10th firing,
+// and its own commits held 8 ms, so its floor, their hold over its share, is about 80 ms, as under load (ticket 620's
+// run: 81 ms). Its floors then let it take fewer samples than a verdict needs by the deadline, and GD8 judged it as
+// that shortfall, a no-verdict, where the probe had stopped: `stops-early` went uncaught there, "34 effective samples
+// of the 798 ... let it take at most 604". GD8 must say it stopped)
+await check("GD14 GD8 judges a probe that stops sampling as stopped, whatever its floors allow", Effect.gen(function* () {
+  const began = performance.now()
+  const exit = yield* Effect.exit(denseBody(1e9, false, 8))
+  const took = Math.round(performance.now() - began)
+  assert.ok(Exit.isFailure(exit), `a probe whose sampler stopped passed GD8, in ${took} ms`)
+  const text = String(exit.cause)
+  // (its words classed, not quoted: the batch reads a check's "no verdict" as the check's own, decision 1170)
+  const said = text.includes("stopped sampling") ? "stopped" : /no verdict: by the deadline/.test(text) ? "its floors' shortfall by the deadline" : text.includes("gave no verdict") ? "a probe giving none" : "something else"
+  assert.ok(said === "stopped", `a probe whose sampler stopped was judged as ${said}, not as stopped, in ${took} ms`)
+  return `judged as stopped in ${took} ms`
+}))
 
 await check("GD9 a crash test too sparse for a verdict extends its span with its own calls until the probe gives one, never past its cap: the samples still needed at the top of ρ's band over the probe's rate, twice", Effect.gen(function* () {
   // (a stand-in gauge: sparse while \`left\` rounds remain, its samples \`e\` effective at ρ \`rho\`, its slot \`slot\` ms)

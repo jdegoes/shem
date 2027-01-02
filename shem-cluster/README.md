@@ -1101,6 +1101,16 @@ at 7.3 s was judged a deadline reached, which is never under 10 s
 it is given, by order: it must be judged on the verdict it gave
 (`verdict-reread`, the second read put back, fails it with no
 verdict).
+GD8 fails a probe that stops sampling as soon as its slots show it:
+they are at most 1 s and each sample falls anywhere in its slot, so a
+sampling probe fires, counted or late, at least every two slots plus
+its margin (under its share of a slot) and the 100 ms it is read at.
+Judged only at the deadline by what its floors allowed, a stopped probe
+was a no-verdict whenever its floors were high, and `stops-early` went
+uncaught at floors of 81 ms (ticket 620). GD14 runs GD8's body with the
+sampler stopped after its 10th firing and its own commits held 8 ms,
+floors about 80 ms, and asks that it be judged as stopped
+(`quiet-ignored` fails it).
 GD11 is GD2's file with the probe's own
 commits held 60 ms each, by order, and 20 s of 25 ms slots: ρ is the
 held fraction, the other's and the probe's own (at least 0.02 of the
