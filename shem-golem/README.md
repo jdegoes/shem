@@ -2581,7 +2581,11 @@ no count; a feed that never writes again is stopped as hung. The
 mutants `signal-short`, `signal-blind`, `answer-fixed` and
 `judged-unread` are caught. `scripts/bounded-quiet-check.mjs
 --mutants` judges `quiet-moving` the same way, from its feed's appends,
-and its mutant `quiet-total` is caught.
+and its mutant `quiet-total` is caught. Its `quiet-stalled` and
+`total-moving` cases run a command that never ends by itself, judged
+by the cut's exit and line alone, not by a time from before two node
+starts (ticket 628); its mutant `quiet-never`, a `--quiet` that cuts
+nothing, is caught by `quiet-stalled`, its command stopped as hung.
 
 `scripts/route-own.mjs` (ticket 494) names a router request's own
 agents from its URL: its router, and for an actor's method
@@ -2612,7 +2616,11 @@ it when the curl's request arrives, not from a timer (ticket 627,
 decision 1416's shape). A cut fails `own-creation` only if the record
 was written within the bound from the run's start; a later write was
 the feed's stall, and the case goes on with its next run, with no
-count. Its mutants `wall`, `exit-curls` and `no-kill` are caught.
+count. No case races two timers or times itself from before a process
+start (ticket 628): `answers` is answered on arrival, `cut` is judged
+by its exit, `own-creation` is answered 8 s in under a 20 s creation,
+so a plain 2 s timer cuts it 6 s early, and `others-creation` is never
+answered. Its mutants `wall`, `exit-curls` and `no-kill` are caught.
 A wait on a call that a pooled worker runs (part c) learns its worker
 from the first record that carries the call and names the worker, the
 call's own log entry at its start (`workerOwn()`, then `learn(name)`).
@@ -3132,7 +3140,11 @@ in `test.sh` and in `scripts/seen.sh`.
 
 `scripts/run-agents-check.mjs --mutants` (setup part) checks this
 against a fake listing, with mutants `page-bound`, `silent-pages`,
-`heartbeat` and `cursor-unchecked`. The look fails
+`heartbeat` and `cursor-unchecked`. Its `page-progress` runs 13 pages,
+12 of them 3 s apart, under a 30 s deadline for silence, and is judged
+from the fake's own writes: a cut while a real gap between them
+reached the deadline was the feed's stall, and the case goes on with
+its next run, with no count (ticket 628). The look fails
 unless it finds agents the run made, among them those `test.sh` names
 as made by the run (a counter of this component and a relay of the
 other); before, a look that saw nothing read as "deleted: 0; left: 0"
@@ -3191,8 +3203,9 @@ answered is stopped as hung there, with its last lines.
   2027-01-02). With 1,726 agents at a load of about 25, pages took
   3.5 to 4.6 s and the last 18 to 24 s.
 - `scripts/listing-bound-check.mjs --mutants` (setup part) takes a
-  listing answered after 6 s from a fake router. Its mutant
-  `bound-back` puts a 5 s bound back, and must fail.
+  listing answered after 20 s from a fake router. Its mutant
+  `bound-back` puts a 5 s bound back, and must fail: its bound is 15 s
+  ahead of the answer, not a race of two timers (ticket 628).
 
 `golem-calls-queued` holds its actor's turn so that its triggers
 queue: `turnhold.bump`'s first turn spins up to about 10 min (a count

@@ -26,13 +26,17 @@ const COMPONENT = "c-490"
 // (HANG: not a bound on the look, whose laws these cases check, but each case's own end: a look still running then
 // never ends, as with the heartbeat mutant, and the case says so rather than hang)
 const HANG = 60_000
-// (the deadline for silence the cases run under, in minutes: 6 s, a page's delay here half of it, or never)
-const SILENCE_MIN = 0.1
+// (the deadline for silence the cases run under, in minutes: 30 s, a page's delay here a tenth of it, or never.
+// page-progress is judged from the fake's own writes (ticket 628): a run cut while a real gap between them, or
+// before the first, reached the deadline was the feed's stall, not the look's, and the case goes on with its next
+// run, said, with no count; a look that never ends is stopped as hung at HANG)
+const SILENCE_MIN = 0.5
+const SILENCE_MS = SILENCE_MIN * 60_000
 
 /** A fake listing: `pages[i]` is `{ delay, n, cursor }` (ms before it answers, agents on it, the cursor it answers, or
  *  `"own"` for the one it was asked with), `{ never: true }`, or `{ status }`. Resolves to `{ url, close, asked }`. */
 const fake = (pages) => new Promise((resolve) => {
-  const asked = []
+  const asked = [], wrote = []
   let first = 0
   const server = createServer((req, res) => {
     let body = ""
@@ -49,14 +53,16 @@ const fake = (pages) => new Promise((resolve) => {
         const next = p.cursor === "own" ? cursor : p.cursor === undefined ? undefined : { page: p.cursor }
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ workers, ...(next === undefined ? {} : { cursor: next }) }))
+        wrote.push(Date.now())
       }, p.delay ?? 0)
     })
   })
-  server.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close() }, asked }))
+  server.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close() }, asked, wrote }))
 })
 
 /** Runs the look (`src`) in snapshot mode against `pages`, under the deadline for silence if `silence`; resolves to
- *  `{ code, out, err, ms, asked }`, or `{ hung: true }` if it has not ended by HANG. */
+ *  `{ code, out, err, ms, asked, gap }` (`gap`: the longest wait of the look on the fake, from its start to the first
+ *  page written, between two written, or from the last to its end), or `{ hung: true }` if it has not ended by HANG. */
 const look = async (src, pages, silence) => {
   const dir = mkdtempSync(join(tmpdir(), "run-agents-check-"))
   const f = await fake(pages)
@@ -77,7 +83,10 @@ const look = async (src, pages, silence) => {
     child.stderr.on("data", (c) => { err += c })
     let hang
     const r = await Promise.race([
-      new Promise((res) => child.on("close", (code) => res({ code, out, err, ms: Date.now() - t, asked: f.asked }))),
+      new Promise((res) => child.on("close", (code) => {
+        const end = Date.now(), at = [t, ...f.wrote.filter((w) => w <= end), end]
+        res({ code, out, err, ms: end - t, asked: f.asked, gap: Math.max(...at.slice(1).map((w, i) => w - at[i])) })
+      })),
       new Promise((res) => { hang = setTimeout(() => res({ hung: true, out, err }), HANG) }),
     ])
     clearTimeout(hang)
@@ -97,18 +106,25 @@ const check = async (src) => {
       if (pageLines(r.err).length !== 3) return `a page answered after 31 s: ${pageLines(r.err).length} page lines, not 3: ${said(r)}`
     },
     "page-progress": async () => {
-      // (the first page at once, so that the look's own start is all that precedes its line, then 4 pages of 3 s each:
-      // 12 s in all, past the 6 s deadline for silence, each page within it)
-      const pages = [{ n: 100, cursor: 1 }, ...[2, 3, 4].map((c) => ({ delay: 3_000, n: 100, cursor: c })), { delay: 3_000, n: 100 }]
-      const r = await look(src, pages, true)
-      if (r.hung || r.code !== 0) return `a page at once, then 4 of 3 s, under a 6 s deadline for silence: ${said(r)}`
-      const lines = pageLines(r.err)
-      if (lines.length !== 5 || !lines[4].includes("page 5 answered, 500 agents so far")) return `5 pages said as ${JSON.stringify(lines)}`
+      // (the first page at once, so that the look's own start is all that precedes its line, then 12 pages of 3 s
+      // each: 36 s in all, past the 30 s deadline for silence, each page within it)
+      const pages = [{ n: 100, cursor: 1 }, ...Array.from({ length: 11 }, (_, i) => ({ delay: 3_000, n: 100, cursor: i + 2 })), { delay: 3_000, n: 100 }]
+      for (;;) {
+        const r = await look(src, pages, true)
+        if (!r.hung && r.code === 124 && r.gap >= SILENCE_MS) {
+          console.log(`# run-agents-check: page-progress: cut after ${r.ms} ms, the fake's own writes ${r.gap} ms apart, past the ${SILENCE_MS} ms deadline: the feed's stall, not the look's; going on with its next run`)
+          continue
+        }
+        if (r.hung || r.code !== 0) return `a page at once, then 12 of 3 s, under a 30 s deadline for silence: ${said(r)}${r.gap !== undefined ? ` (the fake's writes at most ${r.gap} ms apart)` : ""}`
+        const lines = pageLines(r.err)
+        if (lines.length !== 13 || !lines[12].includes("page 13 answered, 1300 agents so far")) return `13 pages said as ${JSON.stringify(lines)}`
+        return
+      }
     },
     "unanswered-fails": async () => {
       const r = await look(src, [{ n: 100, cursor: 1 }, { never: true }], true)
-      if (r.hung) return `a page never answered, under a 6 s deadline for silence: still running after ${HANG / 1000} s: ${said(r)}`
-      if (r.code !== 124 || !r.out.includes("not ok - run-agents-snapshot: no progress for 0.1 min")) return `a page never answered: ${said(r)}`
+      if (r.hung) return `a page never answered, under a 30 s deadline for silence: still running after ${HANG / 1000} s: ${said(r)}`
+      if (r.code !== 124 || !r.out.includes("not ok - run-agents-snapshot: no progress for 0.5 min")) return `a page never answered: ${said(r)}`
     },
     "cursor-stuck": async () => {
       const r = await look(src, [{ n: 100, cursor: 1 }, { n: 100, cursor: "own" }])

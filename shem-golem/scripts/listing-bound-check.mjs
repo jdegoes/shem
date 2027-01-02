@@ -3,8 +3,9 @@
 // costs what it costs (G54: about 20 ms an agent, the last page about a third of the walk, and many times that under
 // load), so a bound the listing cannot meet judges Golem's cost, not Shem; the step's hang guard (test.sh's HANG_GUARD,
 // scripts/progress.mjs) judges a listing that never answers, by its silence.
-// Offline, over a fake router of its own (a local HTTP server): a listing answered after 6 s is taken, with its answer.
-// Mutant (`--mutants`): `bound-back`, a 5 s bound put back on the listing, must fail it.
+// Offline, over a fake router of its own (a local HTTP server): a listing answered after 20 s is taken, with its
+// answer. Mutant (`--mutants`): `bound-back`, a 5 s bound put back on the listing, must fail it: its 5 s is 15 s ahead
+// of the fake's answer, not a race of two timers a second apart (ticket 628); the child is stopped at 60 s.
 //   node scripts/listing-bound-check.mjs [--mutants]
 import { createServer } from "node:http"
 import { readFileSync, writeFileSync, rmSync } from "node:fs"
@@ -12,7 +13,7 @@ import { spawn } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
 const here = new URL(".", import.meta.url)
-const SLOW_MS = 6_000
+const SLOW_MS = 20_000
 const MUTANTS = {
   "bound-back": ["export const getListing = (path) => timed(path, fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } }))",
     "export const getListing = (path) => timed(path, fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) }))"],

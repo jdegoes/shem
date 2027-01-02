@@ -1,0 +1,67 @@
+## Brief: ticket 628's sweep, one part
+
+Read-only work: do not edit, create or run anything in the tree, and do
+not run tests. Read with cat, sed -n and grep.
+
+Tree: /Users/john/.tmp/t489e (Shem, at origin/main). Package:
+/Users/john/.tmp/t489e/code/shem-golem. Its `test.sh` runs these
+scripts in its setup part (offline checks against fakes) and its live
+parts (against a real Golem server).
+
+The flaw we hunt: a check that judges as if a timer (setTimeout,
+setInterval, a `sleep`/`wait`/`delay` helper) fired on time. On a
+machine under heavy load (load average 180) timers fire late, by
+hundreds of ms to seconds, and processes start late. Four checks
+failed this way today although the code under test was right:
+
+- own-curl-check wrote a log record from `setTimeout(..., 300)` and
+  expected the code to have read it before a 2 s bound. The record was
+  written late, so the code rightly cut the request.
+- creations-check and bounded-quiet-check fed a log from a
+  `setInterval` and judged "the code must still be waiting" as if each
+  write came on time. A stalled feed made the code rightly stop.
+
+The three shapes:
+
+1. WRITE: a record, answer, event or signal written from a timer, then
+   judged as if it was written when it was due.
+2. DEADLINE: an elapsed time or deadline measured from when a timer was
+   meant to fire (e.g. `began + 300`), or a `ms < N` / `ms > N`
+   assertion on wall time that a late timer or a slow process start
+   breaks.
+3. ORDER: an order assumed from two timers, or "sleep N, then assume X
+   has (or has not) happened".
+
+Your sites are in the file named below: one line per site, tab
+separated: a rough class from a regex (pace, guard, def, WRITE, ?,
+often wrong), `file:line`, and the line. Read each site with enough
+context (the function around it and its judgement) to decide.
+
+For each site give one line:
+
+`file:line | CLASS | reason`
+
+with CLASS one of:
+
+- PACE: only paces the looks of a loop whose exit is a condition read
+  from the event itself (no count or wall bound that could fail a right
+  answer under load, or the bound is a hang guard far above normal).
+- GUARD: a hang guard or cap: it fires only if something never
+  happens, and says so (hung, stopped). Give its size.
+- DEF: a sleep helper's definition.
+- CONTRACT: the timer is the code-under-test's own rule (its bound
+  or timeout) being exercised, and the judgement reads what the code
+  did, not when the timer was due.
+- FAKE: the timer is inside a fake or stand-in's behavior (e.g. a test
+  server answers after N ms), and no judgement depends on its
+  punctuality. Say why.
+- SUSPECT: the judgement assumes punctuality. Say which shape (WRITE,
+  DEADLINE or ORDER), what would fail under load (a false failure of
+  right code, or a mutant not caught / a false pass), and a fix that
+  judges from the event's own write (as: note when the record was
+  actually written and judge from that; write it on the request's
+  arrival; wait for the event with no count).
+
+Be exact and short. Mark uncertain ones SUSPECT with "unsure" rather
+than passing them. At the end, list the SUSPECT lines again together.
+Return only the lines, no preamble.
