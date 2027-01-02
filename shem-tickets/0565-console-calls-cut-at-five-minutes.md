@@ -6,7 +6,7 @@ kind: bug
 area: [console, web, tui]
 assignee: unassigned
 created: 2027-01-01
-updated: 2027-01-01
+updated: 2027-01-02
 decisions: []
 resolution: null
 closed_by: null
@@ -37,16 +37,25 @@ limit of Node's ends it. Requests with a bound of their own keep it.
 
 ## Plan
 
-- It starts on ticket 559's helper (`src/shared/streams.ts`: an undici
-  dispatcher with no limits under Node, `timeout: false` under Bun).
-  It doesn't wait for Shem's `longFetch` (ticket 564,
-  `shem/internal/fetch`), which has no Bun branch yet. The terminal
-  host runs on Bun, so `longFetch` today would still cut its calls at
-  300 s. main-18 has been asked to cover Bun.
-- Once `longFetch` covers Bun, both this ticket's requests and 559's
-  stream move to it, so Shem has one long-fetch policy. Whoever is
-  working on the console then does that move as a follow-up, and the
-  Log names it.
+Shem 581 landed at 810ec8e7b (decision 1188, provisional). `longFetch`
+now covers Bun by sending `timeout: false` on each request. Node keeps
+the limitless undici dispatcher, and other runtimes get plain `fetch`.
+The seam is `longFetchOver(send, runtime)` in
+`shem/internal/fetch`, with `runtime` read from `process.versions`.
+So this ticket starts on `longFetch` directly, not on 559's helper:
+
+- The web server's relay (`src/web/server.ts`) and the events feed
+  (`src/web/feeds.ts`, ticket 559's stream) send with `longFetch`
+  from `shem/node`.
+- The terminal's client (`src/tui/client.ts`) sends with `longFetch`
+  too, including 559's events request.
+- `src/core` also runs in the browser host, so it doesn't import
+  `shem/node`. `src/core/client.ts` takes the `fetch` its host gives
+  it, and each host passes its own: the terminal passes `longFetch`,
+  and the browser passes the page's `fetch`.
+- Ticket 559's helper, `streamInit` in `src/shared/streams.ts`, is
+  removed with its imports, so Shem has one long-fetch policy.
+  `package-boundary.test.ts` still holds.
 
 ## Done when
 
@@ -56,10 +65,13 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   runtime's limits. Under Node they're shortened through the same seam
   as 559. Bun has no short seam (559's evidence), so its case waits
   the real 300 s, in a properties tier only. Each fails on main.
-- A fast unit case in the ordinary tiers, under Bun and under Node,
-  injects or spies on the underlying `fetch`. It asserts the helper
-  passes `timeout: false` under Bun and the limitless undici dispatcher
-  under Node, for every request this ticket moves. So a regression
+- A fast unit case in the ordinary tiers goes through the
+  `longFetchOver` seam (`shem/internal/fetch`) with an injected `send`,
+  for `bun` and `node`. It asserts that every request this ticket
+  moves (the relay, the events feed, the terminal's client and its
+  events request) is sent through `longFetch`, getting
+  `timeout: false` under Bun and the limitless dispatcher under Node.
+  It also asserts that `src/shared/streams.ts` is gone. So a regression
   shows on every push, not only in the 300 s properties case. It fails
   on main.
 - Both pass after the fix, and a closed connection is still reported.
@@ -108,3 +120,9 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   the new entry `shem/node`, so that is the import path for the move.
   The console web feed and the terminal client are Node and Bun
   programs, so they import from `shem/node` too. The move waits on 581.
+- 2027-01-02: Plan rewritten by the console lead on the coordinator's
+  word that Shem 581 landed (810ec8e7b, decision 1188). It starts on
+  `longFetch` from `shem/node`, moves 559's stream in the same ticket,
+  and removes `src/shared/streams.ts`. The fast unit case now goes
+  through the `longFetchOver` seam. `src/core` takes its `fetch`
+  from its host, since the browser runs it too.
