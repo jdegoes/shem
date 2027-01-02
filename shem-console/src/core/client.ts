@@ -11,7 +11,7 @@
  * command sends: `POST /<actor>` (create), `POST /<actor>/<key>/<method>` (call), `.../receipts` (submit),
  * `.../receipts/<handle>/cancel` (cancel) and `.../timers/<id>/cancel` (a timer's cancel).
  */
-import { Context, Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Deferred, Effect, Layer, Option, type Result, Schema, Stream } from "effect"
 import { AtomRegistry } from "effect/reactivity"
 import { Command } from "effect/ui"
 import { connectionAtom, type ConnectionState } from "./atoms.ts"
@@ -77,6 +77,22 @@ export interface ShemClientShape {
 }
 
 export class ShemClient extends Context.Service<ShemClient, ShemClientShape>()("shem-console/ShemClient") {}
+
+/** How many types' first pages the list and the counts read at once (ticket 570, decision 1299). Each reader's wait
+ *  is then one round trip a batch of 8 types, not one a type. A reader that stops early (the list's row cap, the
+ *  counts' cap) has read at most the 7 other first pages of its batch for nothing, and never the next batch's. */
+export const TYPES_AT_ONCE = 8
+
+/** `types`' first pages for a reader that takes them in the connection's order and may stop (ticket 570):
+ *  `firstPage(i)` is type `i`'s, as its own Result, asked for with `i` from 0 up. Asking for the first of a batch
+ *  reads that batch's TYPES_AT_ONCE types at once; interrupting the reader interrupts them. */
+export const firstPages = <A, E>(types: ReadonlyArray<string>, read: (type: string) => Effect.Effect<A, E>) => {
+  let batch: ReadonlyArray<Result.Result<A, E>> = []
+  return (i: number): Effect.Effect<Result.Result<A, E>> => i % TYPES_AT_ONCE !== 0
+    ? Effect.succeed(batch[i % TYPES_AT_ONCE]!)
+    : Effect.forEach(types.slice(i, i + TYPES_AT_ONCE), (t) => Effect.result(read(t)), { concurrency: "unbounded" })
+      .pipe(Effect.map((w) => { batch = w; return w[0]! }))
+}
 
 /** The options of `http`: where requests go (`base`, the routes appended to it), what each carries, and `fetch`. */
 export interface HttpOptions {

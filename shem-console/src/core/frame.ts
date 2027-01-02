@@ -17,7 +17,7 @@ import { Clock, Effect, Schema } from "effect"
 import { Atom } from "effect/reactivity"
 import { Query } from "effect/ui"
 import type { ConnectionState } from "./atoms.ts"
-import { ShemClient } from "./client.ts"
+import { firstPages, ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import type { ActorPage, ShemError } from "./domain.ts"
 import { statuses, type Tone } from "./tokens.ts"
@@ -201,16 +201,22 @@ export class ActorCounts extends Query.Service<ActorCounts>()("shem-console/Acto
       const byType: Record<string, number> = {}
       const unread: Record<string, string> = {}
       let total = 0, capped = false, first: ShemError | undefined
-      for (const type of client.connection.types) {
+      // (ticket 570: the types' first pages 8 at a time, counted in the connection's order as when each waited for
+      //  the one before, each type's later pages in turn)
+      const types = client.connection.types
+      const firstPage = firstPages(types, (type) => client.actors(type, { limit: 1000, after: null }))
+      for (const [i, type] of types.entries()) {
         // (ticket 520: each type is counted on its own; one that fails is named, never hiding the others' counts,
         //  and only a read where every type failed fails the counts)
         const counted = yield* Effect.gen(function*() {
-          let after: string | null = null, n = 0
-          do {
+          const f = yield* firstPage(i)
+          if (f._tag === "Failure") return yield* Effect.fail(f.failure)
+          let after = f.success.next, n = f.success.actors.length
+          while (after !== null && total + n < MAX_COUNTED) {
             const page: ActorPage = yield* client.actors(type, { limit: 1000, after })
             n += page.actors.length
             after = page.next
-          } while (after !== null && total + n < MAX_COUNTED)
+          }
           return { n, more: after !== null }
         }).pipe(Effect.result)
         if (counted._tag === "Failure") { unread[type] = counted.failure.message; first ??= counted.failure; continue }

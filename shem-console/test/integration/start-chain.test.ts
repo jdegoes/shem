@@ -8,9 +8,10 @@
 // - the longest chain: the most requests of them that each began only after the one before it had ended, which is
 //   the start's wait at the server's latency (one chain of `n` is `n` round trips end to end).
 //
-// Ticket 520 made each type's read its own (`Effect.result`), and 569 asks whether that lengthened the chain. The case
-// runs unchanged on main and on `a1cfbc215^`, and the Log has both counts. The serial per-type read it pins is older
-// than 520, and reading the types concurrently is ticket 570, which will change the chain this case asserts.
+// Ticket 520 made each type's read its own (`Effect.result`), and 569 asked whether that lengthened the chain: it
+// had not, as each reader read its types one after another before 520 too. Ticket 570 reads every type's first page
+// at once, `TYPES_AT_ONCE` (8) at a time, so each reader's chain is one listing deep, not one a type; past 8 types, one
+// more. (the server's delay makes a request still in flight overlap the others, so the chain counts waits, not speed)
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { createServer, type Server } from "node:http"
@@ -21,6 +22,8 @@ import { ActorCounts } from "../../src/core/frame.ts"
 
 /** The types the connection lists, and the delay each listing answers after. */
 const TYPES = ["counter", "cart", "order"] as const
+/** Ten types: past TYPES_AT_ONCE, so the eight first read at once and then the other two. */
+const TEN = Array.from({ length: 10 }, (_, i) => `type${i}`)
 const DELAY_MS = 40
 /** One request the server saw: its path, and when it began and ended (ms, the server's clock). */
 interface Seen { readonly path: string; readonly start: number; readonly end: number }
@@ -58,7 +61,7 @@ describe("the start path's requests (ticket 569)", () => {
     assert.strictEqual(longestChain([]), 0)
   })
 
-  it.live("LoadActors and ActorCounts at once: one listing a type each, in one chain per reader", () =>
+  it.live("LoadActors and ActorCounts at once: one listing a type each, all at once (ticket 570)", () =>
     Effect.gen(function*() {
       seen.length = 0
       const loadActors = (yield* LoadActors) as unknown as (a: { limit?: number }) => Effect.Effect<unknown>
@@ -70,7 +73,33 @@ describe("the start path's requests (ticket 569)", () => {
       // (what the start costs: its round trips, and its longest chain, each on the Log for main and a1cfbc215^)
       console.log(`[569] round trips ${seen.length}, longest chain ${chain}: ${seen.map((s) => `${s.path} ${s.start.toFixed(0)}..${s.end.toFixed(0)}`).join(", ")}`)
       assert.strictEqual(seen.length, 2 * TYPES.length, "a listing a type for the list, and one a type for the counts")
-      assert.strictEqual(chain, TYPES.length, "each reader reads its types one after another; the two readers overlap")
+      assert.strictEqual(chain, 1, `the types' first pages at once, not one after another (${TYPES.length} types)`)
     }).pipe(Effect.provide(Layer.suspend(() => Layer.mergeAll(LoadActors.layer, ActorCounts.layer).pipe(
       Layer.provide(ShemClient.http({ connection: { url, types: [...TYPES], name: "count" }, base: url })))))))
+
+  // (each reader alone, at 3 types and at 10: its chain is 1, and 2 past TYPES_AT_ONCE)
+  const client = (types: ReadonlyArray<string>) => ShemClient.http({ connection: { url, types: [...types], name: "count" }, base: url })
+  const chainOf = (name: string, types: ReadonlyArray<string>, deep: number) => {
+    const chain = longestChain(seen)
+    console.log(`[570] ${name}, ${types.length} types: round trips ${seen.length}, longest chain ${chain}`)
+    assert.strictEqual(seen.length, types.length, "one listing a type")
+    assert.strictEqual(chain, deep, `${types.length} types' first pages, 8 at a time`)
+  }
+  for (const [types, deep] of [[TYPES, 1], [TEN, 2]] as const) {
+    it.live(`LoadActors over ${types.length} types: its listings ${deep} deep (ticket 570)`, () =>
+      Effect.gen(function*() {
+        seen.length = 0
+        const list = yield* ((yield* LoadActors) as unknown as (a: { limit?: number }) => Effect.Effect<{ _tag: string; rows: ReadonlyArray<{ type: string }> }>)({})
+        assert.strictEqual(list._tag, "LoadedActors")
+        assert.deepStrictEqual([...new Set(list.rows.map((r) => r.type))], [...types], "the rows in the connection's order of types")
+        chainOf("LoadActors", types, deep)
+      }).pipe(Effect.provide(Layer.suspend(() => LoadActors.layer.pipe(Layer.provide(client(types)))))))
+    it.live(`ActorCounts over ${types.length} types: its listings ${deep} deep (ticket 570)`, () =>
+      Effect.gen(function*() {
+        seen.length = 0
+        const counts = yield* ((yield* ActorCounts) as unknown as (a: { generation: number }) => Effect.Effect<{ byType: Record<string, number> }>)({ generation: 0 })
+        assert.deepStrictEqual(counts.byType, Object.fromEntries(types.map((t) => [t, 2])))
+        chainOf("ActorCounts", types, deep)
+      }).pipe(Effect.provide(Layer.suspend(() => ActorCounts.layer.pipe(Layer.provide(client(types)))))))
+  }
 })

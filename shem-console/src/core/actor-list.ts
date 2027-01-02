@@ -23,7 +23,7 @@
  */
 import { Duration, Effect, Schema, Stream } from "effect"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
-import { followed, following, RefreshStreams, ShemClient } from "./client.ts"
+import { firstPages, followed, following, RefreshStreams, ShemClient } from "./client.ts"
 import { copy } from "./copy.ts"
 import { costOf, traitsOf } from "./cost.ts"
 import { countsFollower } from "./counts-follow.ts"
@@ -163,18 +163,28 @@ export class LoadActors extends Command.Service<LoadActors>()("shem-console/Load
         const rows: Array<ActorRow> = []
         const unread: Record<string, string> = {}
         let more = false, first: ShemError | undefined
-        for (const type of client.connection.types) {
+        // (ticket 570: the types' first pages 8 at a time, taken in the connection's order as when each waited for
+        //  the one before: each type's first page is asked for as much as the cap allows, cut to the room left, and
+        //  its later pages read in turn)
+        const types = client.connection.types
+        const firstPage = firstPages(types, (type) => client.actors(type, { limit: Math.min(PAGE, most), after: null }))
+        for (const [i, type] of types.entries()) {
           if (rows.length >= most) { more = true; break }
+          const room = most - rows.length
           // (ticket 520: each type is read on its own, and one that fails is named with the server's words, never
           //  hiding another type's actors; only a read where every type failed fails the list)
           const read = yield* Effect.gen(function*() {
-            const mine: Array<ActorRow> = []
-            let after: string | null = null
-            do {
-              const page: ActorPage = yield* client.actors(type, { limit: Math.min(PAGE, most - rows.length - mine.length), after })
+            const f = yield* firstPage(i)
+            if (f._tag === "Failure") return yield* Effect.fail(f.failure)
+            // (more than the room left: the read of the room alone would have said there was more)
+            if (f.success.actors.length > room) return { mine: f.success.actors.slice(0, room).map((a) => ({ type, ...a })), more: true }
+            const mine: Array<ActorRow> = f.success.actors.map((a) => ({ type, ...a }))
+            let after = f.success.next
+            while (after !== null && mine.length < room) {
+              const page: ActorPage = yield* client.actors(type, { limit: Math.min(PAGE, room - mine.length), after })
               for (const a of page.actors) mine.push({ type, ...a })
               after = page.next
-            } while (after !== null && rows.length + mine.length < most)
+            }
             return { mine, more: after !== null }
           }).pipe(Effect.result)
           if (read._tag === "Failure") { unread[type] = read.failure.message; first ??= read.failure; continue }
