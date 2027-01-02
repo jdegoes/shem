@@ -46,6 +46,7 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1240, to: 1249, branch: "console-changed-after-lock", tickets: [471] },
   { from: 1260, to: 1269, branch: "console-no-keepalive, then console-web-fit-458, console-dialog-reason-517, console-reinstall-wait, console-ci-split-510, console-deploys-walk-548, console-actor-list-per-type-520 and console-graph-permissions-550", tickets: [508, 458, 517, 525, 510, 548, 520, 550] },
   { from: 1270, to: 1279, branch: "console-web-detail-tabs, then console-tui-detail-347", tickets: [207, 347] },
+  { from: 1280, to: 1289, branch: "console-idle-stream-559, then 565, 574 and 575", tickets: [559, 565, 574, 575] },
   // (decision 1291 is ticket 328's, a Golem decision logged in this console block; it stands, and the block names it;
   //  521 took 1293)
   { from: 1290, to: 1299, branch: "console-spend-551, ticket 328's decision 1291, then console-toggle-521", tickets: [551, 328, 521] },

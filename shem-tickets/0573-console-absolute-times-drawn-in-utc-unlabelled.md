@@ -66,3 +66,7 @@ Relative times ("5 min ago", "in 3 s") are unchanged.
   ticket 521. The fixture's value was checked first: it is `Z`, so the
   bug is UTC drawn without a label, not the reverse. The convention is
   decision 1205, provisional, for John.
+- 2027-01-02: two more sites, from ticket 559's agent. `clockOf` in
+  `src/core/screens.ts` draws a clock. 559's gap chip ("not shown
+  HH:MM:SS–HH:MM:SS UTC") uses `timeOf` and says "UTC" until this
+  ticket's formatter exists. Both move to the shared formatter here.
