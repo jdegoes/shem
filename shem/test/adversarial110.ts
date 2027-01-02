@@ -3,7 +3,7 @@
  * check; any failure exits non-zero.
  */
 import assert from "node:assert/strict"
-import { Effect, Exit, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Actor, Fn, ShemProvider, Timer, Call, Method } from "../src/shem/index.js"
 
 let failed = false
@@ -24,6 +24,15 @@ const silently = <A, E, R>(e: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
 // stored only the last: LocalSystem.schedule (internal/local.ts) wrote the entry as the timers armed so far plus the
 // new one, but a turn's timers are armed only once its snapshot is saved, so each write of the turn left out the ones
 // before it. A restart then armed only the last timer, and the invocation waiting on the others waited for ever.
+// Judged by order, not by time (ticket 631): the first provider goes once the turn's timers are written (a write of
+// `~timers` holding both), or once one of them is gone from it (the turn's writes are over, and it kept fewer). The
+// restart is asked for its count once the actor's snapshot says the invocation was served (its state 1), or once both
+// timers have fired there (`~timers` written empty) and the actor's next snapshot is saved (it was not served). Before,
+// the provider went 30 ms after the trigger: on a loaded machine, a stop of the process longer than the timers' 150 ms
+// let both fire, and leave the entry, before it went (the writes 1, 2, 1, 0, then the close), so it kept none.
+// A timer fired before the provider went (a stop longer than `SLEEP1`) leaves the restart nothing to arm: no verdict.
+/** How long the turn's two timers sleep (ms): longer than the provider takes to go once they are written. */
+const SLEEP1 = 1000
 const A1 = Actor.define("adv110a1", { methods: { go: {}, count: { result: Schema.Number } } })
 const a1 = (Actor.implement(A1) as any)({
   state: Schema.Number,
@@ -32,7 +41,7 @@ const a1 = (Actor.implement(A1) as any)({
       state: Schema.Number,
       calls: { x: Call.one(Timer.Sleep), y: Call.one(Timer.Sleep) },
       on: {
-        start: ({ request }: any) => ({ state: 0, do: [request.x({ millis: 150 }), request.y({ millis: 150 })] }),
+        start: ({ request }: any) => ({ state: 0, do: [request.x({ millis: SLEEP1 }), request.y({ millis: SLEEP1 })] }),
         response: { x: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 }, y: ({ state, succeed }: any) => state === 1 ? [succeed()] : { state: 1 } }
       }
     }),
@@ -40,27 +49,46 @@ const a1 = (Actor.implement(A1) as any)({
   },
   on: { start: () => ({ state: 0 }), ended: { go: ({ state }: any) => ({ state: state + 1 }) } }
 })
-const unlisted = () => {
+/** A store that cannot list its ids; `saved(k, v)` is told each write, in order. */
+const unlisted = (saved: (k: string, v: string) => void = () => {}) => {
   const m = new Map<string, string>()
-  return { m, store: { save: (k: string, v: string) => Effect.sync(() => { m.set(k, v) }), load: (k: string) => m.get(k), saveClients: () => Effect.void, loadClients: () => undefined } }
+  return { m, store: { save: (k: string, v: string) => Effect.sync(() => { m.set(k, v); saved(k, v) }), load: (k: string) => m.get(k), saveClients: () => Effect.void, loadClients: () => undefined } }
 }
 const adv1 = silently(Effect.gen(function* () {
-  const { m, store } = unlisted()
+  // (the writes of `~timers`, in order, across both providers, and the two points the check waits for)
+  const writes: Array<number> = []
+  const written = yield* Deferred.make<void>()
+  const settled = yield* Deferred.make<void>()
+  let restarted = false, emptied = false
+  const { m, store } = unlisted((k, v) => {
+    if (k === "~timers") {
+      const n = (JSON.parse(v || "[]") as Array<unknown>).length
+      writes.push(n)
+      if (!restarted && (n === 2 || n < Math.max(...writes))) Deferred.doneUnsafe(written, Effect.void)
+      if (restarted && n === 0) emptied = true
+    } else if (restarted && k === "adv110a1/arg:") {
+      const served = (JSON.parse(v) as { readonly node?: { readonly state?: number } }).node?.state === 1
+      if (served || emptied) Deferred.doneUnsafe(settled, Effect.void)
+    }
+  })
   const env = () => (ShemProvider.host as any)(a1).pipe(Layer.provideMerge(ShemProvider.persistent), Layer.provide(Layer.succeed(ShemProvider.Store, store)), Layer.provide(quiet)) as Layer.Layer<ShemProvider.ShemProvider>
-  // (the turn that sets both timers, then the provider goes before they are due)
+  // (the turn that sets both timers, then the provider goes, once they are written and before they are due)
   yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
     yield* Effect.provide(Actor.client(A1)().go.trigger(), ctx)
-    yield* Effect.sleep(30)
+    yield* Deferred.await(written)
   }))
-  const stored = JSON.parse(m.get("~timers") ?? "[]") as Array<unknown>
+  const firstWrites = [...writes]
+  const both = firstWrites.indexOf(2)
+  assert.ok(both >= 0, `the store kept ${Math.max(0, ...firstWrites)} of the turn's 2 timers (its writes of them: ${firstWrites.join(", ")})`)
+  assert.ok(firstWrites.slice(both + 1).every((n) => n === 2), `NO VERDICT: a timer fired before the provider went (its writes of them: ${firstWrites.join(", ")}): the process stopped longer than ${SLEEP1} ms`)
   // (a restart arms what the store holds: both timers end, and the invocation is served)
+  restarted = true
   const count = yield* Effect.scoped(Effect.gen(function* () {
     const ctx = yield* Layer.build(env())
-    yield* Effect.sleep(500)
+    yield* Deferred.await(settled)
     return yield* Effect.provide(Actor.client(A1)().count(), ctx)
   }))
-  assert.equal(stored.length, 2, `the store kept ${stored.length} of the turn's 2 timers`)
   assert.equal(count, 1, "after a restart, the invocation waiting on the turn's two timers was never served")
 }))
 
