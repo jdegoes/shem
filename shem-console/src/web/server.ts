@@ -225,7 +225,7 @@ export const start = async (options: ServerOptions): Promise<Running> => {
       return refuse(res, 502, copy.web.backend.didNotAnswer(copy.web.backend.served.model, String((e as { cause?: unknown }).cause ?? e).split("\n")[0]!))
     }
     const text = await upstream.text().catch(() => undefined)
-    if (text === undefined) return refuse(res, 502, copy.web.backend.didNotAnswer(copy.web.backend.served.model, copy.web.backend.streamEnded))
+    if (text === undefined) return refuse(res, 502, copy.web.backend.didNotAnswer(copy.web.backend.served.model, copy.client.streamEnded))
     send(res, upstream.status, upstream.headers.get("content-type") ?? "application/json", redact(text, secrets))
   }
 

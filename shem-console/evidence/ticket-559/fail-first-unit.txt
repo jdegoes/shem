@@ -1,0 +1,65 @@
+# ticket 559 fail-first: test/unit/stream-init.test.ts on main's src
+# npx vitest run --project unit test/unit/stream-init.test.ts
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/ff347/code/shem-console
+
+ ❯ |unit| test/unit/stream-init.test.ts (2 tests | 2 failed) 19ms
+   ❯ the events request has no body timeout, and only it (ticket 559) (2)
+     × the terminal's client: `?events` unbounded, a read on the runtime's defaults 17ms
+     × the web backend's feed: its upstream `?events` unbounded 1ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |unit| test/unit/stream-init.test.ts > the events request has no body timeout, and only it (ticket 559) > the terminal's client: `?events` unbounded, a read on the runtime's defaults
+AssertionError: the events request: Bun's idle timer off: expected undefined to equal false
+
+- Expected:
+false
+
++ Received:
+undefined
+
+ ❯ unbounded test/unit/stream-init.test.ts:42:10
+     40| const unbounded = (s: Sent | undefined, what: string) => {
+     41|   assert.isDefined(s, `${what} was sent`)
+     42|   assert.strictEqual(s!.init.timeout, false, `${what}: Bun's idle time…
+       |          ^
+     43|   assert.strictEqual(bodyTimeoutOf(s!.init.dispatcher), 0, `${what}: N…
+     44| }
+ ❯ test/unit/stream-init.test.ts:60:5
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  |unit| test/unit/stream-init.test.ts > the events request has no body timeout, and only it (ticket 559) > the web backend's feed: its upstream `?events` unbounded
+AssertionError: the feed's upstream: Bun's idle timer off: expected undefined to equal false
+
+- Expected:
+false
+
++ Received:
+undefined
+
+ ❯ unbounded test/unit/stream-init.test.ts:42:10
+     40| const unbounded = (s: Sent | undefined, what: string) => {
+     41|   assert.isDefined(s, `${what} was sent`)
+     42|   assert.strictEqual(s!.init.timeout, false, `${what}: Bun's idle time…
+       |          ^
+     43|   assert.strictEqual(bodyTimeoutOf(s!.init.dispatcher), 0, `${what}: N…
+     44| }
+ ❯ test/unit/stream-init.test.ts:77:7
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed (2)
+   Start at  20:59:39
+   Duration  685ms (import 79%, transform 16%, tests 5%, worker 1%)
+
+# exit 1

@@ -8,7 +8,7 @@ import { Atom } from "effect/reactivity"
 import { UiAtom } from "effect/ui"
 
 export const ConnectionState = Schema.Struct({
-  state: Schema.Literals(["connecting", "connected", "lost"]),
+  state: Schema.Literals(["connecting", "connected", "reconnecting", "lost"]),
   message: Schema.NullOr(Schema.String),
   /** When Shem last answered (ms since the epoch): a read, a write, or the events stream opening or delivering.
    *  The live indicator says how long ago (ticket 195); absent before the first answer. */
@@ -18,7 +18,10 @@ export const ConnectionState = Schema.Struct({
   events: Schema.optional(Schema.Boolean),
   /** How many events streams are open now (asked, not yet ended): the status bar says `events …` only while one is
    *  asked and none has answered, never on a screen that asks for none (ticket 451, decision 1190). Absent: none. */
-  eventsAsked: Schema.optional(Schema.Number)
+  eventsAsked: Schema.optional(Schema.Number),
+  /** The last time an events stream was heard again after it ended (ms since the epoch, both): what Shem delivered
+   *  between is not shown, since `?events` keeps no history (ticket 559). Absent: no stream has been lost. */
+  gap: Schema.optional(Schema.Struct({ from: Schema.Number, to: Schema.Number }))
 })
 export type ConnectionState = typeof ConnectionState.Type
 

@@ -15,7 +15,9 @@ import {
   agentPanelOf, capabilitiesOf, type Counts, layoutOf, SPLIT_COLUMNS, connectionChipOf, fingerprint, focusJob, foldOf, identityOf, jobBadge, jobChip, liveOf, NARROW_COLUMNS, PANE,
   sidebarOf, statusBarOf, userMenuOf
 } from "../../src/core/frame.ts"
-import { coverage, enumerate, JOBS_CLASSES, jobsStates } from "./generators.ts"
+import { coverage, enumerate, JOBS_CLASSES, jobsStates, statuses } from "./generators.ts"
+import { clockOf, connectionWord } from "../../src/core/screens.ts"
+import { statuses as tokens } from "../../src/core/tokens.ts"
 
 const FULL = process.env.SHEM_CONSOLE_FULL === "1"
 const props = { start: [Screen.Actors({})] as const, width: 180, height: 40, now: 1_000_000 }
@@ -272,3 +274,36 @@ const arbitraryFrameMessages = (seen: Array<Parameters<typeof jobChip>[0]>) =>
         }
       })
 
+
+describe("frame: the connection's word (ticket 559)", () => {
+  it("every status class leads with its own mark; reconnecting is short; after a gap, connected names both times", () => {
+    const all = enumerate(statuses, 4)
+    coverage(statuses, all)
+    for (const c of all) {
+      const word = connectionWord(c)
+      const mark = `${tokens[c.state].web} ${tokens[c.state].word}`
+      assert.isTrue(word.startsWith(mark), `${JSON.stringify(c)}: ${word}`)
+      // (while it retries the reason is not shown: `lost`, after the tries, says why the last one failed)
+      if (c.state === "reconnecting") assert.strictEqual(word, mark)
+      if (c.state === "connected" && c.gap !== undefined) {
+        assert.strictEqual(word, `${mark} · ${copy.connection.gap(clockOf(c.gap.from), clockOf(c.gap.to))}`)
+        assert.match(word, /not shown \d\d:\d\d:\d\d–\d\d:\d\d:\d\d UTC$/)
+      }
+      if (c.state === "connected" && c.gap === undefined) assert.strictEqual(word, mark)
+      if (c.state === "lost" && c.message !== null) assert.isTrue(word.endsWith(c.message))
+    }
+  })
+
+  it("while an events stream is asked again, an answer to another read leaves the status reconnecting (ticket 559)", () => {
+    const registry = AtomRegistry.make()
+    const hooks = ShemClient.streamHooks(registry, () => 5_000)
+    hooks.opened()
+    hooks.reconnecting("the events stream was lost: TypeError: terminated")
+    assert.strictEqual(registry.get(connectionAtom).state, "reconnecting")
+    const client = ShemClient.tracked({ actors: () => Effect.succeed({ actors: [], next: null }) } as unknown as ShemClient.ShemClientShape, registry, () => 6_000)
+    Effect.runSync(client.actors("counter", { limit: 1, after: null }))
+    assert.deepStrictEqual([registry.get(connectionAtom).state, registry.get(connectionAtom).at], ["reconnecting", 6_000])
+    hooks.resumed({ from: 5_000, to: 7_000 })
+    assert.deepStrictEqual([registry.get(connectionAtom).state, registry.get(connectionAtom).gap], ["connected", { from: 5_000, to: 7_000 }])
+  })
+})

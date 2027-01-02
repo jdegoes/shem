@@ -186,7 +186,12 @@ export const copy = {
     }
   },
   live: { live: mark("live"), paused: mark("tailPaused") },
-  connection: { connecting: mark("connecting"), connected: mark("connected"), lost: mark("lost") },
+  connection: {
+    connecting: mark("connecting"), connected: mark("connected"), reconnecting: mark("reconnecting"), lost: mark("lost"),
+    /** After an events stream was heard again (ticket 559): Shem's `?events` keeps no history, so what it delivered
+     *  between the loss and the reconnect is not shown, and the status says when that was. */
+    gap: (from: string, to: string) => `not shown ${from}–${to} UTC`
+  },
   list: {
     columns: ["TYPE", "KEY", "TURN", "LAST ACTIVITY"] as const,
     empty: "No live actors yet. Each one appears here once it is created or called.",
@@ -796,6 +801,8 @@ export const copy = {
     notJson: (text: string) => `not JSON: ${text}`,
     noRestart: (url: string) => `${url} is not a shem serve or dev: a deployment has no restart route`,
     streamLost: (why: string) => `the events stream was lost: ${why}`,
+    /** Why a stream that Shem closed ended (both readers, ticket 559; the backend's 502 too). */
+    streamEnded: "Shem ended it",
     notAnEvent: (why: string) => `an events line that is no event: ${why}`,
     writesOff: (url: string) => `${url} is read-only here (--read-only): writes are off, and none is sent`,
     writeLost: (url: string, why: string) => `${url}: the connection was lost before Shem answered (${why}); the write may or may not have been made, so look before sending it again`
@@ -832,6 +839,8 @@ export const copy = {
       close: "Close"
     },
     frame: {
+      /** The connection chip's title after a gap (ticket 559): what its `not shown` means, in full. */
+      gapSaid: (from: string, to: string) => `The wires delivered between ${from} and ${to} UTC, while the events stream was reconnecting, are not shown: Shem's events stream keeps no history.`,
       breadcrumb: "breadcrumb",
       paletteField: "view",
       search: "Search or run a command",
@@ -880,7 +889,6 @@ export const copy = {
       },
       whatIfShape: (types: ReadonlyArray<string>) => `What-if takes {"type", "argument", "method", "input"}, its type one of ${types.join(", ")}`,
       whatIfFailed: (why: string) => `What-if's module did not run the turn: ${why}`,
-      streamEnded: "Shem ended it",
       /** A module hosted in memory (hosted.ts) that would not start. */
       hostedDidNotStart: (app: string, log: string) => `${app} did not start:\n${log}`,
       hostedDidNotAnswer: (app: string, log: string) => `${app} did not answer:\n${log}`,

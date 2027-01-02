@@ -1,0 +1,219 @@
+# ticket 559 fail-first: test/integration/events-stream.test.ts on main 7d0ec636d's src (the page's hooks as main's eventsOpened)
+# npx vitest run --project integration test/integration/events-stream.test.ts
+
+ RUN  v5.1.2 /private/tmp/claude-501/s/742072574082/scratchpad/ff347/code/shem-console
+
+ ❯ |integration| test/integration/events-stream.test.ts (6 tests | 6 failed) 5518ms
+   ❯ the terminal's events stream (ticket 559) (3)
+     × stays open while Shem says nothing, past the runtime's body timeout 1516ms
+     × a stream Shem ends is asked again: reconnecting, then connected, with the gap named 1003ms
+     × a Shem that stays down reads lost after the tries, with the last one's reason 104ms
+   ❯ the web backend's events feed (ticket 559) (3)
+     × stays open while Shem says nothing, past the runtime's body timeout 1615ms
+     × a stream Shem ends is asked again: reconnecting, then connected, with the gap named 1093ms
+     × a Shem that stays down reads lost after the tries, with the last one's reason 184ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the terminal's events stream (ticket 559) > stays open while Shem says nothing, past the runtime's body timeout
+AssertionError: the stream ended: {"state":"lost","message":"the events stream was lost: terminated","eventsAsked":0,"at":1798852046221,"events":true}: expected { _id: 'Exit', _tag: 'Failure', …(1) } to equal undefined
+
+- Expected:
+undefined
+
++ Received:
+{
+  "~effect/Effect/args": CauseImpl {
+    "reasons": [
+      Fail {
+        "_tag": "Fail",
+        "annotations": Map {},
+        "error": ShemError {
+          "message": "the events stream was lost: terminated",
+          "_tag": "ShemError",
+          "kind": "unreachable",
+          "status": 200,
+        },
+        "~effect/Cause/Reason": "~effect/Cause/Reason",
+      },
+    ],
+    "~effect/Cause": "~effect/Cause",
+  },
+}
+
+ ❯ test/integration/events-stream.test.ts:93:12
+     91|     const f = yield* following
+     92|     yield* Effect.sleep("1500 millis")
+     93|     assert.isUndefined(f.fiber.pollUnsafe(), `the stream ended: ${JSON…
+       |            ^
+     94|     assert.deepStrictEqual(f.watch.states().at(-1), "connected", JSON.…
+     95|     assert.strictEqual(u.asked.length, 1, "asked once")
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the terminal's events stream (ticket 559) > a stream Shem ends is asked again: reconnecting, then connected, with the gap named
+AssertionError: the stream goes on: expected { _id: 'Exit', _tag: 'Success', …(1) } to equal undefined
+
+- Expected:
+undefined
+
++ Received:
+{
+  "~effect/Effect/args": undefined,
+}
+
+ ❯ test/integration/events-stream.test.ts:105:12
+    103|     const f = yield* following
+    104|     yield* Effect.sleep("1000 millis")
+    105|     assert.isUndefined(f.fiber.pollUnsafe(), "the stream goes on")
+       |            ^
+    106|     assert.strictEqual(u.asked.length, 2, "asked again once")
+    107|     assert.deepStrictEqual(f.got.map((e) => e.key), ["create:1", "crea…
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the terminal's events stream (ticket 559) > a Shem that stays down reads lost after the tries, with the last one's reason
+AssertionError: the reason is the last try's: its request was not answered: expected 'the events stream was lost: terminated' to include 'http://127.0.0.1:63666'
+ ❯ test/integration/events-stream.test.ts:124:12
+    122|     const now = f.registry.get(connectionAtom)
+    123|     assert.strictEqual(now.state, "lost")
+    124|     assert.include(now.message ?? "", u.url, "the reason is the last t…
+       |            ^
+    125|     assert.notInclude(now.message ?? "", "Shem ended it")
+    126|     assert.deepStrictEqual(f.watch.states().slice(-3), ["connected", "…
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the web backend's events feed (ticket 559) > stays open while Shem says nothing, past the runtime's body timeout
+AssertionError: the stream ended: {"state":"connected","message":null,"at":1798852048935,"events":true}: expected { _id: 'Exit', _tag: 'Failure', …(1) } to equal undefined
+
+- Expected:
+undefined
+
++ Received:
+{
+  "~effect/Effect/args": CauseImpl {
+    "reasons": [
+      Fail {
+        "_tag": "Fail",
+        "annotations": Map {},
+        "error": ShemError {
+          "message": "the events stream was lost: TypeError: terminated",
+          "_tag": "ShemError",
+          "kind": "unreachable",
+          "status": 200,
+        },
+        "~effect/Cause/Reason": "~effect/Cause/Reason",
+      },
+    ],
+    "~effect/Cause": "~effect/Cause",
+  },
+}
+
+ ❯ test/integration/events-stream.test.ts:162:12
+    160|     const f = yield* onPage(page)
+    161|     yield* Effect.sleep("1500 millis")
+    162|     assert.isUndefined(f.fiber.pollUnsafe(), `the stream ended: ${JSON…
+       |            ^
+    163|     assert.strictEqual(u.asked.length, 1, "the feed asked Shem once")
+    164|     assert.strictEqual(f.got.length, 1)
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the web backend's events feed (ticket 559) > a stream Shem ends is asked again: reconnecting, then connected, with the gap named
+AssertionError: the stream goes on: expected { _id: 'Exit', _tag: 'Failure', …(1) } to equal undefined
+
+- Expected:
+undefined
+
++ Received:
+{
+  "~effect/Effect/args": CauseImpl {
+    "reasons": [
+      Fail {
+        "_tag": "Fail",
+        "annotations": Map {},
+        "error": ShemError {
+          "message": "the events stream was lost: Shem ended it",
+          "_tag": "ShemError",
+          "kind": "unreachable",
+          "status": 200,
+        },
+        "~effect/Cause/Reason": "~effect/Cause/Reason",
+      },
+    ],
+    "~effect/Cause": "~effect/Cause",
+  },
+}
+
+ ❯ test/integration/events-stream.test.ts:172:12
+    170|     const f = yield* onPage(page)
+    171|     yield* Effect.sleep("1000 millis")
+    172|     assert.isUndefined(f.fiber.pollUnsafe(), "the stream goes on")
+       |            ^
+    173|     assert.strictEqual(u.asked.length, 2, "the feed asked Shem again o…
+    174|     assert.deepStrictEqual(f.got.map((e) => e.key), ["create:1", "crea…
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  |integration| test/integration/events-stream.test.ts > the web backend's events feed (ticket 559) > a Shem that stays down reads lost after the tries, with the last one's reason
+AssertionError: the last try's reason: its request was not answered: expected '{"_id":"Cause","reasons":[{"_tag":"Fa…' to include 'did not answer'
+ ❯ test/integration/events-stream.test.ts:188:12
+    186|     assert.isTrue(Exit.isFailure(exit), "the stream fails")
+    187|     const error = Exit.isFailure(exit) ? JSON.stringify(exit.cause) : …
+    188|     assert.include(error, "did not answer", "the last try's reason: it…
+       |            ^
+    189|     assert.deepStrictEqual(f.watch.states().filter((s) => s === "recon…
+    190|   })), 20_000)
+ ❯ ~effect/Effect/successCont node_modules/effect/src/internal/effect.ts:1617:28
+ ❯ ~effect/Effect/evaluate node_modules/effect/src/internal/core.ts:609:30
+ ❯ FiberImpl.runLoop node_modules/effect/src/internal/effect.ts:765:43
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:689:23
+ ❯ node_modules/effect/src/internal/effect.ts:672:23
+ ❯ FiberImpl.evaluate node_modules/effect/src/internal/effect.ts:670:29
+ ❯ node_modules/effect/src/internal/effect.ts:1311:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  6 failed (6)
+   Start at  20:07:25
+   Duration  6.09s (tests 93%, import 5%, transform 2%)
+
+# exit 1

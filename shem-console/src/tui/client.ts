@@ -9,6 +9,7 @@ import * as ShemClient from "../core/client.ts"
 import { conn } from "../core/connections.ts"
 import { coreLayer } from "../core/services.ts"
 import * as Settings from "../core/settings.ts"
+import { streamInit } from "../shared/streams.ts"
 
 export const clientLayer = (options: ShemClient.Connection & { readonly headers: Readonly<Record<string, string>>; readonly fetch?: typeof globalThis.fetch | undefined }) =>
   coreLayer.pipe(
@@ -17,7 +18,9 @@ export const clientLayer = (options: ShemClient.Connection & { readonly headers:
       connection: { url: options.url, types: options.types, name: options.name, production: options.production, readOnly: options.readOnly, provider: options.provider },
       base: options.url,
       headers: options.headers,
-      fetch: options.fetch
+      fetch: options.fetch,
+      // (the events stream alone has no body timeout: ticket 559)
+      streamInit: streamInit()
     })),
     // (the terminal holds its one connection: it probes that one itself, and keeps no files until #343)
     // (read-only: its probe sends only GETs, decision 985)

@@ -95,16 +95,20 @@ export const actorRefs: Gen<typeof ACTOR_REF_CLASSES[number], ActorId> = {
 
 // ---------------------------------------------------------------- connection statuses
 
-export const STATUS_CLASSES = ["connecting", "connected", "lost-with-reason", "lost-bare"] as const
+// (ticket 559: `reconnecting` while a lost events stream is asked again; connected after one, with its gap)
+export const STATUS_CLASSES = ["connecting", "connected", "connected-after-gap", "reconnecting", "lost-with-reason", "lost-bare"] as const
 export const statuses: Gen<typeof STATUS_CLASSES[number], ConnectionState> = {
   name: "connection statuses",
   classes: STATUS_CLASSES,
   of: (cls, seed) =>
     cls === "connecting" ? { state: "connecting", message: null }
       : cls === "connected" ? { state: "connected", message: null }
+      : cls === "connected-after-gap" ? { state: "connected", message: null, gap: { from: 1_798_000_000_000 + seed * 1000, to: 1_798_000_000_000 + seed * 1000 + 31_000 } }
+      : cls === "reconnecting" ? { state: "reconnecting", message: `the events stream was lost: TypeError: terminated (${seed})` }
       : cls === "lost-with-reason" ? { state: "lost", message: `http://127.0.0.1:${7400 + seed}: connection refused` }
       : { state: "lost", message: null },
-  classOf: (s) => s.state === "lost" ? (s.message === null ? "lost-bare" : "lost-with-reason") : s.state
+  classOf: (s) => s.state === "lost" ? (s.message === null ? "lost-bare" : "lost-with-reason")
+    : s.state === "connected" && s.gap !== undefined ? "connected-after-gap" : s.state
 }
 
 // ---------------------------------------------------------------- turns

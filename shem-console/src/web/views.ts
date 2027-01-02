@@ -37,7 +37,7 @@ import { actorKeys, askKeys, chromeKeys, compareKeys, frameKeys, keyTable, listK
 import { WebConnect } from "./connect-view.ts"
 import { webKeys } from "./keys.ts"
 import { frame } from "../core/tokens.ts"
-import { actorsScreen, besideHeads, COL_MOST, connectionWord, fitCard, hiddenNote, noteLines, type Table, tailScreen } from "../core/screens.ts"
+import { actorsScreen, besideHeads, clockOf, COL_MOST, connectionWord, fitCard, hiddenNote, noteLines, type Table, tailScreen } from "../core/screens.ts"
 
 // (the browser's names for the core's keys: keys.ts, shared with Connect's view)
 export { webKeys }
@@ -554,7 +554,10 @@ export const WebConsole = Html.component(ConsoleLogic, {
           // (Connect: every connection, their maps, and a new one; `:connect` too)
           screen._tag === "Connect" ? null
             : link(h, to(Screen.Connect()), ConsoleMessage.RequestedView({ view: "connect" })).attr("data-entry", "connect").class("other", "to-connect").children(copy.screens.connect)),
-        h.span.class("connection", `s-${h.reads.connection.state}`).children(connectionWord(h.reads.connection)),
+        // (after an events stream was heard again, its title says in full what the chip's `not shown` means: ticket 559)
+        h.span.class("connection", `s-${h.reads.connection.state}`)
+          .attrs(h.reads.connection.gap === undefined ? {} : { title: copy.web.frame.gapSaid(clockOf(h.reads.connection.gap.from), clockOf(h.reads.connection.gap.to)) })
+          .children(connectionWord(h.reads.connection)),
         fold.narrow ? null : crumbs,
         h.span.class("grow"),
         fold.narrow ? null : search,

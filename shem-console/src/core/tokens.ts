@@ -124,6 +124,8 @@ export const statuses = {
   stale: { word: "stale", web: "◐", terminal: "◐", tone: "gold" },
   connecting: { word: "connecting", web: "◌", terminal: "◌", tone: "muted" },
   connected: { word: "connected", web: "●", terminal: "●", tone: "sage" },
+  /** An events stream that ended, asked again with backoff: `lost` only once the tries run out (ticket 559). */
+  reconnecting: { word: "reconnecting", web: "◌", terminal: "◌", tone: "gold" },
   lost: { word: "lost", web: "✗", terminal: "✘", tone: "rose" },
   /** The states every screen handles (ticket 338; guide, States every screen handles): loading, unsupported, empty
    *  (an error is `error`). */

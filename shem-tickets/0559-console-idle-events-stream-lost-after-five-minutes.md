@@ -1,14 +1,14 @@
 ---
 id: 559
 title: "Console: an events stream with nothing to say is lost after five minutes"
-state: open
+state: closed
 kind: bug
 area: [console, web, tui]
-assignee: unassigned
+assignee: console-idle-stream-559
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
+decisions: [1280]
+resolution: fixed
 closed_by: null
 ---
 
@@ -120,3 +120,107 @@ Set by the coordinator before the work starts:
     of their own.
   - The console's walks run through `shem dev`, so their stream is safe
     past five minutes only once both 559 and 564 are in.
+- 2027-01-01: the terminal runs on Bun, not Node (OpenTUI; decision
+  915), and Bun 1.3.14's `fetch` has the same limit: the idle stream
+  fails at 300.01 s with `TimeoutError: The operation timed out`
+  (`evidence/ticket-559/bun-idle-stream.*`). With `timeout: false`
+  (Bun's per-request idle timer, off) it is still open at 420 s
+  (`bun-idle-stream-timeout-off.*`). So the events request alone adds
+  `{ dispatcher: new Agent({ bodyTimeout: 0 }), timeout: false }`
+  (`src/shared/streams.ts`): Node takes the dispatcher and ignores
+  `timeout`, Bun the reverse. `undici` 7.30.1, already in the lock,
+  becomes a direct dependency for its Agent; Node 26's own `fetch`
+  (undici 8.0.2) takes it, and CI's Node 24 bundles undici 7.
+- 2027-01-01: the seam is undici's global dispatcher, which every
+  `fetch` in a Node process takes unless it is given its own:
+  `test/integration/events-stream.test.ts` sets one with a 300 ms body
+  timeout, in place of Node's 300 s. No product code changes for it.
+  Under Bun no short seam was found (`BUN_CONFIG_HTTP_IDLE_TIMEOUT`, and
+  a per-request `timeout: 1000`, did not cut a 3 s wait), so the Bun
+  side rests on the 300 s repro above.
+- 2027-01-01: fail-first, on main 7d0ec636d's `src` with the new file
+  (its page hooks as main's `eventsOpened`), all six cases fail
+  (`evidence/ticket-559/fail-first-integration.txt`):
+  - the terminal, silent: "the stream ended: {"state":"lost","message":
+    "the events stream was lost: terminated", …}";
+  - the terminal, ended by Shem: "the stream goes on: expected { …
+    _tag: 'Success' } to equal undefined" (it ended, and was not asked
+    again);
+  - the terminal, Shem down: "expected `'the events stream was lost:
+    terminated'` to include `'http://127.0.0.1:…'`" (no try after the
+    loss);
+  - the web feed, silent: the stream failed with "the events stream was
+    lost: TypeError: terminated";
+  - the web feed, ended and down: the stream failed at the first end,
+    and its error was not the last try's "did not answer".
+  With the change all six pass.
+- 2027-01-01: the change.
+  - Both readers send `?events` with `streamInit()`. Every other request
+    keeps the runtime's defaults (ticket 565 is those).
+  - A stream that was answered and then ends or is lost, or whose next
+    try is not answered, is asked again after 1, 2, 4, 8 and 16 s; an
+    answered try starts the waits over. A stream never answered fails at
+    once, as before, and an answer other than 200 is Shem's and fails it.
+  - The terminal's client tells the connection Atom through hooks
+    (`streamHooks`): `reconnecting` with why, then connected with `gap`
+    (from the loss to the answer). The web feed sends each reader
+    `event: reconnecting` and `event: resumed`, which `src/web/sse.ts`
+    passes to the same hooks; a reader that joins while it retries is
+    sent `reconnecting` first. After the last wait, `lost`, with the last
+    try's reason.
+  - An answer to another read while a stream retries leaves the status
+    `reconnecting`, and updates when Shem last answered.
+  - The status word: `◌ reconnecting` (gold, a new status token), and
+    after a gap `● connected · not shown 10:02:01–10:02:09 UTC`, whose web
+    title says it in full. The times are UTC and say so, since the shared
+    local-time formatter of decision 1205 is ticket 573's, not yet on
+    main; `clockOf` in `src/core/screens.ts` is one more site for it.
+  - The connection-status generator has two more classes,
+    `reconnecting` and `connected-after-gap`, and a unit law over every
+    class checks each word.
+- 2027-01-01: the Shem guide (the console's frame) and the website's CLI
+  guide (the web console's frame) say what `reconnecting` and `lost`
+  mean, the waits, and that the wires during a gap are not shown.
+- 2027-01-01: decision 1280 (provisional) records the design as built.
+  The first runner pass failed the unit tier on its own findings, fixed
+  since: a web key (`streamEnded`) now used by the core moved to the
+  client's copy, the gap's full sentence moved to the web's, and the
+  feed's two events are built so the literal lint reads their words
+  (main's decision 1291 row, red there too, was fixed on main). Its
+  properties and site steps ran while those fixes were being written,
+  so they are not counted; the site also had no `node_modules` here.
+  Tickets 574 (a 5xx on `?events` reads connected) and 575 (a stream
+  lost before the first reads answer is overwritten by them) are not
+  covered by this change: each is its own.
+- 2027-01-01: a fast case in the ordinary unit tier, at the
+  coordinator's request: `test/unit/stream-init.test.ts` reads what the
+  events request is sent with from the `fetch` it is given (the
+  terminal's layer's `fetch`, the feed's global one). `?events` carries
+  `timeout: false` (Bun's) and an undici Agent with `bodyTimeout: 0`
+  (Node's), and the list's read carries neither. Those fields are what
+  each runtime reads, so the one check, run under Node, covers both;
+  the 300 s wait under Bun stays in the evidence. Fail-first on main's
+  `src` (`evidence/ticket-559/fail-first-unit.txt`): "the events
+  request: Bun's idle timer off: expected undefined to equal false" and
+  "the feed's upstream: Bun's idle timer off: expected undefined to
+  equal false".
+- 2027-01-01: the runs, on main 8c6c54c16: `--changed origin/main`
+  exit 0 (every tier, since `package.json` changed: unit, integration,
+  web, tui, parity, acceptance), `--properties --changed origin/main`
+  exit 0 (unit full, web timing, Firefox 306 s, WebKit 247 s, tui
+  timing, integration full, golem actor detail, web on Cluster), and
+  the website's `npm test` exit 0 (build and links).
+- 2027-01-01: `shem dev`'s leg, the front relay the walks go through,
+  is covered by ticket 564 since main f9f4f2af7 (`longFetch`, decision
+  1185).
+- 2027-01-01: `src/shared/streams.ts` is the console's own dispatcher
+  for now. Its move to Shem's one long-fetch policy, `longFetch`,
+  probably imported from `shem/node` as ticket 563 now has Node
+  programs do, waits on ticket 578 landing, which adds Bun's
+  `timeout: false` to it: `longFetch` hands Bun plain `fetch` today,
+  which the Bun evidence here shows cut at 300 s.
+- 2027-01-01: rebased onto main be925897e (Shem core's CLI transport
+  and `longFetch`, which the console's tests reach through `shem dev`
+  and the CLI), after core's build and the console's reinstall:
+  `--changed origin/main` exit 0 (unit, integration, web, tui, parity,
+  acceptance). The properties runs above stand.

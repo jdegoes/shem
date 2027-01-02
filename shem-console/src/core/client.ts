@@ -83,7 +83,24 @@ export interface HttpOptions {
   /** Told when an events stream is answered (200), before its first event: the stream is served here even while the
    *  application is quiet (ticket 195's `events on`). */
   readonly opened?: (() => void) | undefined
+  /** Told when an events stream that ended is being asked again, with why it ended (ticket 559). */
+  readonly reconnecting?: ((message: string) => void) | undefined
+  /** Told when an events stream is heard again after it ended: from when to when its wires are not shown. */
+  readonly resumed?: ((gap: Gap) => void) | undefined
+  /** The waits before each new try of an events stream that ended; once they are spent it fails, with the last
+   *  try's reason. A try that is answered starts them over. */
+  readonly retryMs?: ReadonlyArray<number> | undefined
+  /** What the events request alone adds to its `fetch` (src/shared/streams.ts): the terminal passes no body timeout,
+   *  since a quiet application's stream sends nothing for as long as it is quiet (ticket 559). Others keep the
+   *  runtime's defaults. */
+  readonly streamInit?: Readonly<Record<string, unknown>> | undefined
 }
+
+/** From when to when an events stream's wires are not shown: it ended, and was heard again (ms since the epoch). */
+export interface Gap { readonly from: number; readonly to: number }
+
+/** The waits before each new try of a lost events stream: 1, 2, 4, 8 and 16 s, about half a minute in all. */
+export const RETRY_MS: ReadonlyArray<number> = [1000, 2000, 4000, 8000, 16000]
 
 const firstLine = (u: unknown): string => String((u as { message?: unknown })?.message ?? u).split("\n")[0]!.slice(0, 300)
 
@@ -129,8 +146,11 @@ export const make = (options: HttpOptions): ShemClientShape => {
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(signal === undefined ? {} : { signal })
   })
-  const send = (path: string, accept: string, signal?: AbortSignal, body?: Schema.Json) =>
-    Effect.tryPromise({ try: () => doFetch(`${base}${path}`, init(accept, signal, body)), catch: (e) => e })
+  const send = (path: string, accept: string, signal?: AbortSignal, body?: Schema.Json, extra?: Readonly<Record<string, unknown>>) =>
+    Effect.tryPromise({
+      try: () => doFetch(`${base}${path}`, extra === undefined ? init(accept, signal, body) : { ...init(accept, signal, body), ...extra } as RequestInit),
+      catch: (e) => e
+    })
   const why = (e: unknown) => firstLine((e as { cause?: unknown }).cause ?? e)
   /**
    * One request. A connection lost before any answer (reset, closed) is most often a pooled one the server had
@@ -180,29 +200,57 @@ export const make = (options: HttpOptions): ShemClientShape => {
       const query = new URLSearchParams({ events: "" })
       if (scope.actor !== undefined) query.set("actor", scope.actor)
       if (scope.key !== undefined) query.set("key", scope.key)
-      return Stream.unwrap(Effect.gen(function*() {
-        const controller = new AbortController()
-        yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
-        const response = yield* request(`/?${query.toString().replace("events=", "events")}`, "application/x-ndjson", controller.signal)
-        if (response.status !== 200 || response.body === null) {
-          const text = yield* Effect.promise(() => response.text().catch(() => ""))
-          return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
-        }
-        const body = response.body
-        options.opened?.()
-        return Stream.fromReadableStream({
-          evaluate: () => body,
-          onError: (e) => new ShemError({ kind: "unreachable", status: 200, message: copy.client.streamLost(firstLine(e)) })
-        }).pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.filter((line) => line.trim() !== ""),
-          Stream.mapEffect((line) => Effect.try({
-            try: () => decodeEvent(JSON.parse(line)),
-            catch: (e) => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notAnEvent(firstLine(e)) })
-          }))
-        )
-      }))
+      const path = `/?${query.toString().replace("events=", "events")}`
+      const waits = options.retryMs ?? RETRY_MS
+      const ended = new ShemError({ kind: "unreachable", status: 200, message: copy.client.streamLost(copy.client.streamEnded) })
+      /** One try: the stream asked, answered, and read until it ends. An answer other than 200 fails it (Shem said
+       *  no); a stream that ends or is lost, or a request Shem never answers, is asked again (ticket 559). */
+      const attempt = (lost: { readonly at: number; readonly tries: number } | undefined): Stream.Stream<ShemEvent, ShemError> =>
+        Stream.unwrap(Effect.gen(function*() {
+          const controller = new AbortController()
+          yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
+          // (sent once more on a connection lost before any answer, as every read is: ticket 398)
+          const ask = () => send(path, "application/x-ndjson", controller.signal, undefined, options.streamInit)
+          const asked = yield* Effect.result(ask().pipe(Effect.catch((e) => controller.signal.aborted ? Effect.fail(e) : ask())))
+          if (asked._tag === "Failure") {
+            const e = new ShemError({ kind: "unreachable", status: null, message: `${options.connection.url}: ${why(asked.failure)}` })
+            // (a stream never answered fails at once, as every read does; one heard and then lost is asked again)
+            return lost === undefined ? yield* e : again(e, lost)
+          }
+          const response = asked.success
+          if (response.status !== 200 || response.body === null) {
+            const text = yield* Effect.promise(() => response.text().catch(() => ""))
+            return yield* new ShemError({ kind: kindOf(response.status), status: response.status, message: said(text) })
+          }
+          const body = response.body
+          options.opened?.()
+          if (lost !== undefined) options.resumed?.({ from: lost.at, to: Date.now() })
+          let end = ended
+          const read = Stream.fromReadableStream({
+            evaluate: () => body,
+            onError: (e) => new ShemError({ kind: "unreachable", status: 200, message: copy.client.streamLost(firstLine(e)) })
+          }).pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.filter((line) => line.trim() !== ""),
+            Stream.mapEffect((line) => Effect.try({
+              try: () => decodeEvent(JSON.parse(line)),
+              catch: (e) => new ShemError({ kind: "bad-answer", status: 200, message: copy.client.notAnEvent(firstLine(e)) })
+            })),
+            // (a stream lost is asked again, below; a line that is not an event is Shem's answer, and fails it)
+            Stream.catchIf((e) => e.kind === "unreachable", (e) => { end = e; return Stream.empty })
+          )
+          return Stream.concat(read, Stream.suspend(() => again(end, undefined)))
+        }))
+      /** The next try after `e`, once its wait is over; `e` itself once the waits are spent. */
+      const again = (e: ShemError, lost: { readonly at: number; readonly tries: number } | undefined): Stream.Stream<ShemEvent, ShemError> => {
+        const at = lost ?? { at: Date.now(), tries: 0 }
+        const wait = waits[at.tries]
+        if (wait === undefined) return Stream.fail(e)
+        options.reconnecting?.(e.message)
+        return Stream.unwrap(Effect.as(Effect.sleep(`${wait} millis`), attempt({ at: at.at, tries: at.tries + 1 })))
+      }
+      return attempt(undefined)
     },
     create: (type, argument) => json(Created, `/${segment(type)}`, argument),
     call: (type, key, method, argument) => json(Schema.Json, `/${segment(type)}/${segment(key)}/${segment(method)}`, argument),
@@ -230,8 +278,14 @@ export const http = (options: HttpOptions): Layer.Layer<ShemClient> => Layer.suc
 /** `client` writing what each read meets to the connection Atom: connected on an answer, lost (with the reason) on
  *  an unreachable server or a lost stream. A refusal or a missing actor is an answer: still connected. */
 export const tracked = (client: ShemClientShape, registry: AtomRegistry.AtomRegistry, now: () => number = Date.now): ShemClientShape => {
-  const set = (next: Partial<ConnectionState> & Pick<ConnectionState, "state" | "message">) =>
-    registry.set(connectionAtom, { ...registry.get(connectionAtom), ...next })
+  // (an answer while an events stream is being asked again is still an answer, but the status stays `reconnecting`
+  //  until that stream is heard again or its tries run out: ticket 559)
+  const set = (next: Partial<ConnectionState> & Pick<ConnectionState, "state" | "message">) => {
+    const current = registry.get(connectionAtom)
+    registry.set(connectionAtom, next.state === "connected" && current.state === "reconnecting"
+      ? { ...current, ...next, state: "reconnecting", message: current.message }
+      : { ...current, ...next })
+  }
   const met = (e: ShemError) =>
     Effect.sync(() => e.kind === "unreachable" ? set({ state: "lost", message: e.message }) : set({ state: "connected", message: null, at: now() }))
   const ok = Effect.sync(() => set({ state: "connected", message: null, at: now() }))
@@ -285,10 +339,29 @@ export const readOnly = (client: ShemClientShape): ShemClientShape => {
 export const eventsOpened = (registry: AtomRegistry.AtomRegistry, now: () => number = Date.now) => () =>
   registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true })
 
+/** What an events stream tells the connection Atom as it goes (ticket 559): opened; being asked again after it
+ *  ended (`reconnecting`, with why); heard again (connected, with the gap whose wires are not shown). Both hosts
+ *  pass these: the terminal's client to its own stream, the page's to the backend's (src/web/sse.ts). */
+export interface StreamHooks {
+  readonly opened?: (() => void) | undefined
+  readonly reconnecting?: ((message: string) => void) | undefined
+  readonly resumed?: ((gap: Gap) => void) | undefined
+}
+export const streamHooks = (registry: AtomRegistry.AtomRegistry, now: () => number = Date.now) => ({
+  opened: eventsOpened(registry, now),
+  reconnecting: (message: string) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "reconnecting", message }),
+  resumed: (gap: Gap) => registry.set(connectionAtom, { ...registry.get(connectionAtom), state: "connected", message: null, at: now(), events: true, gap })
+})
+
 export const httpTracked = (options: HttpOptions): Layer.Layer<ShemClient, never, AtomRegistry.AtomRegistry> =>
   Layer.effect(ShemClient, Effect.gen(function*() {
     const registry = yield* AtomRegistry.AtomRegistry
-    const opened = eventsOpened(registry)
-    const client = tracked(make({ ...options, opened: () => { options.opened?.(); opened() } }), registry)
+    const hooks = streamHooks(registry)
+    const client = tracked(make({
+      ...options,
+      opened: () => { options.opened?.(); hooks.opened() },
+      reconnecting: (message) => { options.reconnecting?.(message); hooks.reconnecting(message) },
+      resumed: (gap) => { options.resumed?.(gap); hooks.resumed(gap) }
+    }), registry)
     return options.connection.readOnly === true ? readOnly(client) : client
   }))

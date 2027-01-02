@@ -3513,6 +3513,17 @@ shem skill --path                              # the skill for coding agents' fo
   breadcrumb starts with that name: `local` on loopback, else the
   URL's host. A link that names another connection opens the list with
   a note saying so, never that connection's actor.
+  On both hosts the connection's state (ticket 559) is `● connected`,
+  `◌ reconnecting` while an events stream that ended is asked again, or
+  `✗ lost` with why the last try failed. A stream stays open however
+  long the application is quiet: the console's request for it has no
+  body timeout, where Node's and Bun's `fetch` end a body silent for
+  300 s. One that ends anyway is asked again after 1, 2, 4, 8 and 16 s,
+  each answered try starting the waits over. `?events` keeps no history,
+  so once the stream is heard again the state reads `● connected · not
+  shown 10:02:01–10:02:09 UTC` (from the loss to the answer; the web
+  chip's title says it in full): the wires delivered in between are not
+  shown.
   The web console's frame (ticket 195) holds every screen: a top bar
   (the connection's switcher, its production band and a lock when its
   writes are off; the breadcrumb, each part a link; the live indicator,

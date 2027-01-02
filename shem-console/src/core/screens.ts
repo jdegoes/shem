@@ -14,7 +14,7 @@ import { copy } from "./copy.ts"
 import { space } from "./tokens.ts"
 import type { ActorDetail, ShemError } from "./domain.ts"
 import type { EventTailModel } from "./event-tail.ts"
-import { actorCells, eventCells, modeWords, stateLines, windowOf } from "./layout.ts"
+import { actorCells, eventCells, modeWords, stateLines, timeOf, windowOf } from "./layout.ts"
 import type { Listing, SettingsError } from "./project.ts"
 import { type Note, notesFor } from "./saved.ts"
 
@@ -422,5 +422,11 @@ export const detailScreen = (
 
 /** The frame's status word for the connection. */
 export const connectionWord = (c: ConnectionState): string =>
-  c.state === "connecting" ? copy.connection.connecting : c.state === "connected" ? copy.connection.connected
+  c.state === "connecting" ? copy.connection.connecting
+    : c.state === "connected" ? `${copy.connection.connected}${c.gap === undefined ? "" : ` · ${copy.connection.gap(clockOf(c.gap.from), clockOf(c.gap.to))}`}`
+    : c.state === "reconnecting" ? copy.connection.reconnecting
     : `${copy.connection.lost}${c.message === null ? "" : `: ${c.message}`}`
+
+/** A time of day as the Events tail writes it (UTC, which the copy names), to the second. (Decision 1205 makes the
+ *  console's absolute times local, with their zone, through one shared formatter: ticket 573 moves this one to it.) */
+export const clockOf = (ms: number): string => timeOf(new Date(ms).toISOString()).slice(0, 8)
