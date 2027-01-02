@@ -1,0 +1,70 @@
+---
+id: 572
+title: "Console tests: reach.walk loads a fresh probe page for every key, and times out on Intel Firefox"
+state: open
+kind: bug
+area: [console, web, tests, ci]
+assignee: unassigned
+created: 2027-01-02
+updated: 2027-01-02
+decisions: []
+resolution: null
+closed_by: null
+---
+
+## Problem
+
+reach.walk's case "Actors, then an actor by Enter, back by Escape, Events
+and one type's actors by the palette" timed out at its 120 s bound on
+the macos-15-intel properties-firefox job twice: in CI run 53176609175
+(Shem 938d2ec) and in run 53210128615 (Shem 9f88fce). Its `failed.png`
+in the second run shows the Connections screen, with nothing wrong on
+it.
+
+The walk's trace from the second run (the `walks-properties-firefox-
+macos-15-intel` artifact) was left as `.pending-trace.zip`, not moved
+into the case's folder. It covers 112 s and 873 calls:
+
+| Call | Count | Total |
+| --- | --- | --- |
+| `newPage` | 51 | 37.8 s |
+| `evaluateExpression` | 257 | 31.0 s |
+| `goto` | 44 | 25.6 s |
+| `queryCount` | 416 | 5.4 s |
+| `keyboardPress` | 51 | 1.3 s |
+
+So each of the 51 keys opened a fresh page and loaded it, for
+`state()`'s dead-control probe. That's about 63 s, the most of any
+part, at roughly 1.2 s a page on that runner. The keys themselves took
+1.3 s.
+
+Ticket 549's cost commit (main, after 62f520677) remembers controls a
+fresh load doesn't draw, keyed on the load. Whether that reduces
+reach.walk's probe pages isn't measured (549's Log).
+
+## Expected
+
+A walk probes with a fresh load only when what a load would draw may
+have changed. The number of probe pages per case is bounded, and the
+bound is asserted, as 549's fail-first does for the dialog.
+
+## Done when
+
+- Measured first, on main with 549's cost commit: reach.walk's probe
+  pages per case, on Chromium and Firefox, in the Log.
+- If they are still about one per key, a fail-first asserts a bound on
+  probe pages for a walk that moves between screens without writing
+  (for example, at most one per distinct load key). It fails on main,
+  and the fix brings it under the bound. The dead-control plants in
+  walk.walk.ts still fail their walks.
+- A case timeout leaves its trace in the case's folder, not as
+  `.pending-trace.zip` (549's diagnostics). There's a plant for it.
+- Unit, integration, web and parity pass through the runner
+  (`--changed origin/main`), then `--properties --changed origin/main`.
+
+## Log
+
+- 2027-01-02: filed by the console lead from the trace of run
+  53210128615. Main's 549 Log entry said this timeout was the per-key
+  cost that 549's commit bounds. That was a guess, and 549's author
+  noted it isn't measured. This ticket owns it now.
