@@ -14,7 +14,7 @@ import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
 import { layoutOf } from "./layout-checks.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, target: string
 const RUNNING = "h-running"
@@ -46,8 +46,8 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart"], provider: "sqlite" }]) }
   })
   played = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 const TAB = 'main section.invocations'
 const LIST = 'main section[aria-label^="Actors"]:not([hidden])'
@@ -64,9 +64,9 @@ describe("the Invocations tab's layout (ticket 497)", () => {
     try {
       await walk.page.setViewportSize({ width: size.width, height: size.height })
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("cart", target, "invocations") })}`)
-      await walk.page.locator(`${TAB} [data-row="${RUNNING}"]`).waitFor({ timeout: 20_000 })
+      await walk.page.locator(`${TAB} [data-row="${RUNNING}"]`).waitFor({ timeout: scaled(20_000) })
         .catch(async (e) => { throw new Error(`${String(e)}; at ${walk.page.url()}, the page read: ${(await walk.page.locator("main").textContent())?.slice(0, 1500)}`) })
-      await walk.page.locator(`${TAB} [data-row]:not([data-row="${RUNNING}"])`).first().waitFor({ timeout: 10_000 })
+      await walk.page.locator(`${TAB} [data-row]:not([data-row="${RUNNING}"])`).first().waitFor({ timeout: scaled(10_000) })
       await settle(walk)
       if (size.list) assert.isTrue(await walk.page.locator(LIST).isVisible(), `at ${size.width}: the list is open beside the detail`)
       // (each check's failures are gathered, so one run says every one that fails)
@@ -81,7 +81,7 @@ describe("the Invocations tab's layout (ticket 497)", () => {
       gather(`at ${size.width}`, await layoutOf(walk, TAB))
       // (Enter opens the invocation at the cursor: its first step is in view, above the footer, and focused)
       await walk.press("Enter")
-      await walk.page.locator(`${TAB} [data-step][aria-current="true"]`).waitFor({ timeout: 10_000 })
+      await walk.page.locator(`${TAB} [data-step][aria-current="true"]`).waitFor({ timeout: scaled(10_000) })
       await settle(walk, 600)
       const seen = await walk.page.locator(`${TAB} [data-step]`).first().evaluate((el) => {
         const r = el.getBoundingClientRect()
@@ -93,5 +93,5 @@ describe("the Invocations tab's layout (ticket 497)", () => {
       gather(`at ${size.width}, the sequence open`, await layoutOf(walk, TAB))
       assert.deepStrictEqual(failed, [], failed.join("\n"))
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

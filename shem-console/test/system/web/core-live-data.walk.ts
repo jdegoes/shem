@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch, quiet, trackedPage } from "./walk.ts"
+import { launch, quiet, scaled, trackedPage } from "./walk.ts"
 import { copy } from "../../../src/core/copy.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
@@ -19,8 +19,8 @@ beforeAll(async () => {
   web = await startHarness({ url: dev.url, types: ["counter", "cart"], headers: dev.headers, port: 0 })
   browser = await launch()
   page = await trackedPage(browser)
-}, 120_000)
-afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, scaled(30_000))
 
 /** A printed element's value whole (its `data-json`), not its text cut at 20 entries a list (ticket 431). */
 const json = (which: Printed) => readFullIn(page, which)

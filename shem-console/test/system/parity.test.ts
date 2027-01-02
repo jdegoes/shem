@@ -28,7 +28,7 @@ import { tmpdir } from "node:os"
 
 import { QUERY_PAIR, queryDifferences, queryFacts, screenOfFrame } from "./core-query.ts"
 import { type Facts, factsOf, matchKey, type RowFacts, rowsFromCells } from "./tui/facts.ts"
-import { launch } from "./web/walk.ts"
+import { launch, scaled } from "./web/walk.ts"
 
 /** Facts the guide marks as one host's only (guide, Conventions; Status and glyphs, C41): none among those compared
  *  today; the glyphs differ by host (⑂ and ↪), so the words are compared, never the glyphs. */
@@ -108,10 +108,10 @@ beforeAll(async () => {
   harness = await startHarness({ url: dev.url, types: dev.types, headers: dev.headers, port: 0 })
   browser = await launch()
   cart = (JSON.parse(dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await browser?.close(); await harness?.close(); await web?.stop(); await shopWeb?.stop(); await dev?.stop(); await shop?.stop()
-}, 30_000)
+}, scaled(30_000))
 printLogOnFailure(() => [dev, web, shop, shopWeb])
 
 const BUN = process.env.SHEM_CONSOLE_BUN ?? "bun"
@@ -145,7 +145,7 @@ const parsed = (status: number | null, stdout: string, stderr: string) => {
 
 /** The terminal's frame and facts for an ask (test/system/parity-tui.ts on Bun). */
 const terminal = (ask: Ask) => {
-  const r = spawnSync(BUN, argsOf(ask), { cwd: PACKAGE, encoding: "utf8", timeout: 60_000 })
+  const r = spawnSync(BUN, argsOf(ask), { cwd: PACKAGE, encoding: "utf8", timeout: scaled(60_000) })
   return parsed(r.status, r.stdout, r.stderr)
 }
 
@@ -192,7 +192,7 @@ const webPage = async (urls: ReadonlyArray<string>, drawn: RegExp, plant?: strin
     if (plant !== undefined) await context.addInitScript(plant)
     const page = await context.newPage()
     for (const url of urls) await page.goto(url)
-    const shows = (re: RegExp) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById("console")?.innerText ?? ""), re.source, { timeout: 20_000 })
+    const shows = (re: RegExp) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById("console")?.innerText ?? ""), re.source, { timeout: scaled(20_000) })
     if (act !== undefined) { await shows(act.ready); await act.meanwhile() }
     await shows(drawn)
     await page.waitForTimeout(300)
@@ -236,7 +236,7 @@ describe("parity: the first slice (#189)", () => {
       assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
       if (s.name === "the actor list") assert.strictEqual(Object.keys(w.rows).length, 5, "every row read, by its key")
       assert.strictEqual(w.connection, "connected")
-    }, 120_000)
+    }, scaled(120_000))
 
   it("a planted mismatch fails: a tally drawn differently on the web", async () => {
     const plant = `new MutationObserver(() => {
@@ -248,7 +248,7 @@ describe("parity: the first slice (#189)", () => {
     const w = webFacts(await webPage([web.url], /6 actors/, plant))
     const found = differences(w, tui.facts)
     assert.deepStrictEqual(found, ["tally of actors: web 6, terminal 5"])
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted mismatch fails the rows and not the screen's sets: two rows' turns swapped", async () => {
     const s = SCENARIOS[0]!
@@ -258,7 +258,7 @@ describe("parity: the first slice (#189)", () => {
     const rows = rowDifferences(w, tui.facts)
     assert.strictEqual(rows.length, 2, rows.join("\n"))
     for (const r of rows) assert.match(r, /^row create:.*"turn":\d.*terminal.*"turn":\d/)
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: deep links (#190)", () => {
@@ -274,7 +274,7 @@ describe("parity: deep links (#190)", () => {
       assert.match(text, /\blocal\b/, "the connection's name in the breadcrumb")
       assert.notMatch(text, /owner-/, "the Events tab, not the State tab")
     }
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the terminal host's start (#336)", () => {
@@ -293,7 +293,7 @@ describe("parity: the terminal host's start (#336)", () => {
       assert.match(tui.text, /\bfixture\b/, "the terminal on the connection its --name gave")
       if (token !== undefined) assert.notInclude(tui.text, token)
     } finally { rmSync(home, { recursive: true, force: true }) }
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the component gallery (#338)", () => {
@@ -306,13 +306,13 @@ describe("parity: the component gallery (#338)", () => {
     const w = webFacts(page)
     assert.strictEqual(Object.keys(tui.facts.rows).length, 5, `every row read, by its key:\n${tui.text}`)
     assert.deepStrictEqual(rowDifferences(w, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("the gallery's chips and states: each status's glyph and word, as the core's model gives them", () => {
     const tui = terminal({ path: "/", until: /Status chips/, gallery: { page: copy.components.gallery.pages.status } })
     for (const s of Object.values(statuses)) assert.include(tui.text, `${s.terminal} ${s.word}`)
     for (const k of stateKinds) assert.include(tui.text, stateView(k, copy.components.gallery.stateDetail[k]).text.slice(0, 20), k)
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the frame (#339)", () => {
@@ -330,7 +330,7 @@ describe("parity: the frame (#339)", () => {
     for (const id of w.ids) assert.isTrue(t.ids.some((k) => [k, id].map((x) => x.replace(/…$/, "")).every((x, _, [a, b]) => a!.startsWith(b!) || b!.startsWith(a!))), `${id} on the terminal:\n${tui.text}`)
     for (const turn of w.turns) assert.include(t.turns, turn)
     for (const text of [page.text, tui.text]) for (const part of ["local", "cart", cart.slice(0, 12)]) assert.include(text, part)
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the actor detail's header and tab strip (#347)", () => {
@@ -350,7 +350,7 @@ describe("parity: the actor detail's header and tab strip (#347)", () => {
       const page = await context.newPage()
       await page.goto(web.url)
       await page.goto(`${web.origin}${link}`)
-      await page.locator('[role="tab"][aria-selected="true"][data-tab="timers"]').waitFor({ timeout: 20_000 })
+      await page.locator('[role="tab"][aria-selected="true"][data-tab="timers"]').waitFor({ timeout: scaled(20_000) })
       const webStrip = await page.locator('[role="tab"]').evaluateAll((tabs) => tabs.map((t) =>
         `${t.getAttribute("aria-selected") === "true" ? "*" : ""}${(t as HTMLElement).innerText.replace(/\s+/g, " ").trim()}`))
       assert.deepStrictEqual(tuiStrip(tui.text), webStrip, `terminal:\n${tui.text}`)
@@ -360,7 +360,7 @@ describe("parity: the actor detail's header and tab strip (#347)", () => {
       const words = w.statuses.filter((x) => !CONNECTION.has(x))
       assert.isTrue(words.length > 0 && words.every((x) => tui.facts.statuses.includes(x)), `the status words: web ${w.statuses}, terminal ${tui.facts.statuses}`)
     } finally { await context.close() }
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the command line's facts (#340)", () => {
@@ -378,7 +378,7 @@ describe("parity: the command line's facts (#340)", () => {
     assert.isNotNull(w, `the web's status bar:\n${page.text}`)
     assert.strictEqual(t![0].trim(), w![0].trim())
     for (const text of [page.text, tui.text]) assert.match(text, /updated /)
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: Invoke (#461)", () => {
@@ -439,7 +439,7 @@ describe("parity: Invoke (#461)", () => {
     assert.strictEqual(answer(t), answer(web.text), `the answer:\nweb:\n${web.text}\n\nterminal:\n${tui.text}`)
     const check = (s: string) => new RegExp(checked).exec(s)?.[0]
     assert.strictEqual(check(t), check(web.text), "the check")
-  }, 180_000)
+  }, scaled(180_000))
 })
 
 describe("parity: Overview (#198, #344)", () => {
@@ -462,7 +462,7 @@ describe("parity: Overview (#198, #344)", () => {
       assert.include(t, note, "the terminal")
       assert.include(w, note, "the web")
     }
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the Actors list (#345)", () => {
@@ -483,7 +483,7 @@ describe("parity: the Actors list (#345)", () => {
     assert.strictEqual(count(t), count(w), `the count:\nweb:\n${text}\n\nterminal:\n${frame}`)
     assert.isDefined(where(t), frame)
     assert.strictEqual(where(t), where(w), "where the query ran")
-  }, 120_000)
+  }, scaled(120_000))
   it("a malformed query: the same error line, and the query before it still run, on both hosts", async () => {
     const q = "type:order turn>>4"
     const { t, w, frame, text } = await both(q, new RegExp(copy.query.lastValid))
@@ -493,7 +493,7 @@ describe("parity: the Actors list (#345)", () => {
     assert.include(w, copy.query.lastValid, text)
     assert.isDefined(error(t), frame)
     assert.strictEqual(error(t), error(w), `the error line:\nweb:\n${text}\n\nterminal:\n${frame}`)
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: untrusted text (#337)", () => {
@@ -512,7 +512,7 @@ describe("parity: untrusted text (#337)", () => {
     assert.deepStrictEqual(differences(escaped, tui.facts), [], `web:\n${page.text}\n\nterminal:\n${tui.text}`)
     assert.isFalse(unsafe(tui.text), "nothing raw in the terminal's frame")
     assert.include(tui.text, escapeUntrusted("\u009b2J\u202eexe"), "the value drawn escaped")
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the tail's ends, on the shop (#189, #331)", () => {
@@ -542,7 +542,7 @@ describe("parity: the tail's ends, on the shop (#189, #331)", () => {
     assert.deepStrictEqual(differences(w, tui.facts), [], `web:\n${text}\n\nterminal:\n${tui.text}`)
     const ends = Object.values(w.rows).flat().flatMap((r) => r.statuses)
     assert.includeMembers(ends, ["ok", "interrupted"])
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted mismatch fails the rows and not the screen's sets: two rows' statuses swapped", async () => {
     const { web: w, tui } = await both(swapPlant("END", 2))
@@ -550,7 +550,7 @@ describe("parity: the tail's ends, on the shop (#189, #331)", () => {
     const rows = rowDifferences(w, tui.facts)
     assert.strictEqual(rows.length, 2, rows.join("\n"))
     assert.isTrue(rows.some((r) => /o-50117/.test(r)) && rows.some((r) => /o-51000/.test(r)), rows.join("\n"))
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe("parity: the harness views (#330)", () => {
@@ -571,7 +571,7 @@ describe("parity: the harness views (#330)", () => {
         assert.deepStrictEqual(v, w[k], `${name}.${k}`)
       }
       assert.deepStrictEqual(Object.keys(w).filter((k) => !(k in t) && !tui.text.includes(`${k}: `)), [], "every field on both hosts")
-    }, 120_000)
+    }, scaled(120_000))
 })
 
 describe("parity: a cut key binds to one actor only (#189)", () => {
@@ -588,8 +588,8 @@ describe("parity: a cut key binds to one actor only (#189)", () => {
     for (const [d, keys] of [[near, NEAR], [twins, TWINS]] as const)
       for (const key of keys) await d.post(`/cart/${encodeURIComponent(key)}/put`, { sku: "tea", qty: 1 })
     ;[nearWeb, twinsWeb] = await Promise.all([startWebConsole(near), startWebConsole(twins)])
-  }, 180_000)
-  afterAll(async () => { await nearWeb?.stop(); await twinsWeb?.stop(); await near?.stop(); await twins?.stop() }, 30_000)
+  }, scaled(180_000))
+  afterAll(async () => { await nearWeb?.stop(); await twinsWeb?.stop(); await near?.stop(); await twins?.stop() }, scaled(30_000))
 
   assert.strictEqual(NEAR[0]!.slice(0, 20), NEAR[1]!.slice(0, 20))
   assert.notStrictEqual(NEAR[0]![20], NEAR[1]![20])
@@ -603,7 +603,7 @@ describe("parity: a cut key binds to one actor only (#189)", () => {
       const w = webFacts(await webPage([nearWeb.url], DRAWN))
       assert.isTrue(Object.keys(tui.facts.rows).every((k) => k.endsWith("…")), `the terminal cuts both keys: ${Object.keys(tui.facts.rows)}`)
       assert.deepStrictEqual(differences(w, tui.facts), [])
-    }, 120_000)
+    }, scaled(120_000))
 
   for (const width of [80, 140])
     it(`two keys sharing their first 53 characters: ambiguous at ${width} columns, both named`, async () => {
@@ -617,7 +617,7 @@ describe("parity: a cut key binds to one actor only (#189)", () => {
       assert.strictEqual(rows.length, 1, rows.join("\n"))
       assert.match(rows[0]!, /ambiguous, the cut key prefixes/)
       for (const k of TWINS) assert.include(rows[0]!, k)
-    }, 120_000)
+    }, scaled(120_000))
 })
 
 describe("parity: the query language (#199)", () => {
@@ -649,7 +649,7 @@ describe("parity: the query language (#199)", () => {
     assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
     assert.strictEqual(w.count, copy.query.count(Object.keys(w.rows).length))
     assert.isNull(w.error)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a query that matches nothing: no rows and the same placeholder on both hosts", async () => {
     const { web: w, tui, text, frame } = await both(QUERY_PAIR.none)
@@ -657,7 +657,7 @@ describe("parity: the query language (#199)", () => {
     assert.deepStrictEqual(w.rows, {})
     assert.strictEqual(w.placeholder, copy.query.empty)
     assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a malformed query: the same error, its caret under the same token, on both hosts", async () => {
     const { web: w, tui, text, frame } = await both(QUERY_PAIR.broken)
@@ -666,19 +666,19 @@ describe("parity: the query language (#199)", () => {
     assert.strictEqual(w.error?.caret, `${" ".repeat(QUERY_PAIR.broken.length - 1)}^`, "the caret under x")
     assert.strictEqual(w.count, copy.query.lastValid)
     assert.strictEqual(w.where, copy.query.pageOnly(QUERY_PAIR.limit))
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted mismatch fails: the web's caret moved off its token", async () => {
     const { web: w, tui } = await both(QUERY_PAIR.broken, screenPlant(`(t) => t.replace(/("caret": ")( +)\\^/, "$1^")`))
     const found = queryDifferences(w, tui)
     assert.strictEqual(found.length, 1, found.join("\n"))
     assert.match(found[0]!, /^error's token: web "\^", terminal " +\^"$/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted mismatch fails: a matched row's turn drawn differently on the web", async () => {
     const { web: w, tui } = await both(QUERY_PAIR.matches, screenPlant(`(t) => t.replace(/("rows": \\[\\n[^\\n]* )(\\d+)(")/, (_, a, n, b) => a + "999" + b)`))
     const found = queryDifferences(w, tui)
     assert.strictEqual(found.length, 1, found.join("\n"))
     assert.match(found[0]!, /^row create:\S+: web "counter turn 999", terminal "counter turn \d+"$/)
-  }, 120_000)
+  }, scaled(120_000))
 })

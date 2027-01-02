@@ -9,7 +9,7 @@ import { linkOf } from "../../../src/core/routes.ts"
 import { Screen } from "../../../src/core/screen.ts"
 import { type Route, startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
-import { type Servers, startServers, startWalk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, web: WebConsole
 beforeAll(async () => {
@@ -20,12 +20,12 @@ beforeAll(async () => {
   web = await startWebConsole(servers.dev, {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart"], provider: "sqlite" }]) }
   })
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await web?.stop()
   await stub?.close()
   await servers?.stop()
-}, 60_000)
+}, scaled(60_000))
 
 const LOST = `${copy.connection.lost}: `
 /** What the stub was asked, in order, for a failure's message. */
@@ -58,5 +58,5 @@ describe("an events stream lost before the list's reads answer (ticket 575)", ()
       const after = await read()
       assert.isTrue(after.startsWith(LOST), `after a list read answered at ${stub.requests.filter((r) => r.route === "list" && r.at >= pressed).map((r) => r.at - pressed).join(", ")} ms, the chip read ${JSON.stringify(seen)}; the stub saw: ${asked()}`)
     } finally { await w.close() }
-  }, 60_000)
+  }, scaled(60_000))
 })

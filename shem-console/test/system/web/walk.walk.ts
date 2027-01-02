@@ -7,11 +7,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { PACKAGE } from "../../fixture/shem-dev.ts"
-import { overflowOf, PLANT_TWO_WALKS_MS, type Servers, startServers, startWalk } from "./walk.ts"
+import { overflowOf, PLANT_CLOSING_MS, PLANT_TWO_WALKS_MS, scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers
-beforeAll(async () => { servers = await startServers() }, 120_000)
-afterAll(async () => { await servers?.stop() }, 30_000)
+beforeAll(async () => { servers = await startServers() }, scaled(120_000))
+afterAll(async () => { await servers?.stop() }, scaled(30_000))
 
 /** Runs `steps` in a walk with `plant` as its init script; the failure it ends with, or `undefined`. */
 const failureOf = async (plant: string | undefined, steps: ReadonlyArray<string>, more: { readonly notJudged?: string; readonly selfChanging?: string } = {}): Promise<string | undefined> => {
@@ -40,12 +40,12 @@ const whenDrawn = (body: string, selector = "#console > *") => `
 describe("the walk helper", () => {
   it("a clean walk passes: list, open, both tabs, back", async () => {
     assert.strictEqual(await failureOf(undefined, ["j", "Enter", "2", "1", "Escape"]), undefined)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted dead control fails the walk", async () => {
     const plant = whenDrawn(`() => { const b = document.createElement("button"); b.textContent = "Retry everything"; document.body.prepend(b) }`)
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retry everything"/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a planted dead control fails the walk when every answer reaches the page late (#411)", async () => {
     // (each answer held 300 ms in the page, after the network: the page is still loading while the network is idle,
@@ -53,7 +53,7 @@ describe("the walk helper", () => {
     const late = `const f = window.fetch; window.fetch = (...a) => f(...a).then((r) => new Promise((go) => setTimeout(() => go(r), 300)))`
     const plant = `${late}\n${whenDrawn(`() => { const b = document.createElement("button"); b.textContent = "Retry everything"; document.body.prepend(b) }`)}`
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retry everything"/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a dead control the address draws only later is still caught: unreached once is not unreached for good (#549)", async () => {
     // (`j` draws a dead button in the page alone, where a fresh load does not draw it; `k` sets a stored flag, after
@@ -62,7 +62,7 @@ describe("the walk helper", () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") (${add})(); if (e.key === "k") localStorage.setItem("planted-dead", "1") })
 ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})() }`)}`
     assert.match(await failureOf(plant, ["j", "k"]) ?? "", /dead controls: button "Retry everything"/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("controls a fresh load does not draw cost one probe load a read, all in one probe page (#572)", async () => {
     // (`j` draws five buttons in the page alone, where a fresh load does not draw them: a fresh load finds all five
@@ -87,7 +87,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     const clean = await cost(undefined), planted = await cost(five)
     assert.isAtMost(planted.loads, clean.loads + 1, `five controls no load draws cost ${planted.loads - clean.loads} probe loads beyond the clean walk's ${clean.loads}`)
     assert.isAtMost(planted.opened, 1, `the probes of one key opened ${planted.opened} pages`)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a probe after one that set sessionStorage and window.name sees neither (#572)", async () => {
     // (one probe page is one tab: what "Mark" leaves in it must not make "Check", live in a fresh tab, read as dead)
@@ -100,7 +100,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       d.append(mark, check); document.body.prepend(d)
     }`)
     assert.strictEqual(await failureOf(plant, ["j"]), undefined)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a failed case keeps its walks' traces in its folder: one that times out while its walk closes, one of two walks (#572, #588)", () => {
     // (the two failing cases run in a child vitest of their own, with the artifacts on and in a folder of its own, so
@@ -108,7 +108,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     const dir = mkdtempSync(join(tmpdir(), "walk-artifacts-"))
     try {
       const run = spawnSync(process.execPath, [join(PACKAGE, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "web", "test/system/web/artifacts-plant.walk.ts"], {
-        cwd: PACKAGE, encoding: "utf8", timeout: 120_000 + 10_000 + PLANT_TWO_WALKS_MS + 30_000,
+        cwd: PACKAGE, encoding: "utf8", timeout: scaled(120_000 + 30_000) + PLANT_CLOSING_MS + PLANT_TWO_WALKS_MS,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", SHEM_CONSOLE_PLANT_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS_DIR: dir, SHEM_CONSOLE_WALK_TRACE: "all" }
       })
       const out = `${run.stdout}\n${run.stderr}`
@@ -123,7 +123,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       }
       const closingWhy = why("a case that times out while its walk closes"), twoWhy = why("a case of two walks")
       console.log(`[artifacts plant] the timed-out case: ${closingWhy}; the case of two walks: ${twoWhy}\n${out.split("\n").filter((l) => l.startsWith("[walk]")).join("\n")}`)
-      assert.match(closingWhy ?? "", /Test timed out in 10000ms/, `the timed-out case failed by its own 10 s bound:\n${out.slice(-3000)}`)
+      assert.match(closingWhy ?? "", new RegExp(`Test timed out in ${PLANT_CLOSING_MS}ms`), `the timed-out case failed by its own ${PLANT_CLOSING_MS} ms bound (PLANT_CLOSING_MS):\n${out.slice(-3000)}`)
       assert.notMatch(twoWhy ?? "", /timed out/, `the case of two walks ran past its ${PLANT_TWO_WALKS_MS} ms bound (PLANT_TWO_WALKS_MS), so its files say nothing of 588: ${twoWhy}`)
       assert.match(twoWhy ?? "", /the case fails after both walks closed/, `the case of two walks failed by its own throw, after both walks closed:\n${out.slice(-3000)}`)
       assert.notMatch(out, /ENOENT/, "no failure handler throws on its own bookkeeping")
@@ -135,7 +135,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       assert.include(readdirSync(join(dir, timedOut)), "trace.zip", "#572: the timed-out case's trace is in its folder")
       assert.deepStrictEqual(readdirSync(join(dir, two)).sort(), ["failed-2.png", "failed.png", "trace-2.zip", "trace.zip"], "#588: both walks' files")
     } finally { rmSync(dir, { recursive: true, force: true }) }
-  }, 120_000 + 10_000 + PLANT_TWO_WALKS_MS + 60_000)
+  }, scaled(120_000 + 60_000) + PLANT_CLOSING_MS + PLANT_TWO_WALKS_MS)
 
   // (#589: a control that changes nothing in 400 ms gets a second look before it is dead. Each plant draws its
   //  controls as the console first draws, so a fresh load draws them too, and the probe clicks them there)
@@ -145,7 +145,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
 
   it("a control whose effect comes 1 s after its click is live (#589)", async () => {
     assert.strictEqual(await failureOf(drawn(later), ["j"]), undefined)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a page that changes by itself while the second look watches: not judged, a failure unless the case opts in (#589)", async () => {
     // ("Nothing" changes nothing but a stored flag; once it is set, every load ticks a counter outside any live region)
@@ -160,7 +160,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     assert.match(await failureOf(plant, ["j"], { notJudged: "the plant's counter ticks by itself" }) ?? "", /\(mark them\): span/)
     const why = "the plant's counter ticks by itself"
     assert.strictEqual(await failureOf(plant, ["j"], { notJudged: why, selfChanging: why }), undefined)
-  }, 180_000)
+  }, scaled(180_000))
 
   it("a marked region that changes by itself: a control whose effect comes 1 s later outside it is live, and a dead one is dead (#589)", async () => {
     const ticking = `(d) => { const r = document.createElement("div"); r.setAttribute("data-live-region", ""); d.append(r); let n = 0; setInterval(() => { r.textContent = String(++n) }, 200) }`
@@ -168,7 +168,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     const failed = await failureOf(drawn(`(d) => { (${ticking})(d); (${later})(d); (${nothing})(d) }`), ["j"]) ?? ""
     assert.match(failed, /dead controls: button "Nothing"/)
     assert.notMatch(failed, /Later/)
-  }, 180_000)
+  }, scaled(180_000))
 
   it("a timer quiet while the second look watches, ticking in its click window, proves nothing: a dead control beside it is dead (#589)", async () => {
     // (the timer starts 2.5 s after each load: after the 2 s no-click watch, inside the click window)
@@ -178,7 +178,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       ;(${nothing})(d)
     }`)
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Nothing"/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a click that asks to leave before it settles: the probe's next load waits for that navigation, and neither cuts the other (#589)", async () => {
     // (the page is busy until it assigns the address, as the console's connection switch is until its answer, so
@@ -192,7 +192,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       d.append(b)
     }`)
     assert.strictEqual(await failureOf(plant, ["j", "k", "j"]), undefined)
-  }, 180_000)
+  }, scaled(180_000))
 
   it("a click that asks for no navigation: the probe's navigation step is at most one read, and waits for nothing (#589)", async () => {
     const walk = await startWalk({ servers })
@@ -207,7 +207,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       console.log(`[walk] navigation steps with none: ${none.length}, slowest ${Math.round(Math.max(...none.map((s) => s.ms)))} ms`)
       assert.deepStrictEqual(none.filter((s) => s.waits > 0 || s.reads > 1).map((s) => `${s.reads} reads, ${s.waits} waits`), [], "a step the page asked no navigation of waited")
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a click that asks to leave just after it settles: the probe's next load and that navigation (#589, the late form)", async () => {
     // (the page clears its busy mark, then assigns the address 150 ms later: after quiet returns, as the probe's next
@@ -221,12 +221,12 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       d.append(b)
     }`)
     assert.strictEqual(await failureOf(plant, ["j", "k", "j"]), undefined)
-  }, 180_000)
+  }, scaled(180_000))
 
   it("a control whose only effect is a title change is dead: a tooltip is not on the page (#589)", async () => {
     const plant = drawn(`(d) => { const b = document.createElement("button"); b.textContent = "Retitle"; b.onclick = () => { b.title = String(Date.now()) }; d.append(b) }`)
     assert.match(await failureOf(plant, ["j"]) ?? "", /dead controls: button "Retitle"/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a control whose only effect is a role=status message, with no request and no navigation, is live (#589)", async () => {
     const plant = drawn(`(d) => {
@@ -234,17 +234,17 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       const b = document.createElement("button"); b.textContent = "Copy link"; b.onclick = () => { s.textContent = "copied" }; d.append(b)
     }`)
     assert.strictEqual(await failureOf(plant, ["j"]), undefined)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a page error fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") setTimeout(() => { throw new Error("a planted page error") }) })`
     assert.match(await failureOf(plant, ["j"]) ?? "", /a page error: a planted page error/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("an axe violation fails the walk", async () => {
     const plant = whenDrawn(`() => { const i = document.createElement("img"); i.src = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; i.width = 20; i.height = 20; document.querySelector("main").append(i) }`, "main")
     assert.match(await failureOf(plant, []) ?? "", /axe: image-alt/)
-  }, 120_000)
+  }, scaled(120_000))
 
   it("overflowOf names the element that runs past the window, not one its box clips: planted boxes at 800px", async () => {
     // (an 820 px box on the body widens the page; a 900 px one inside a box that clips it does not, and is not named)
@@ -264,7 +264,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       // (with its box and its text, so a red on CI says what it is without a screenshot)
       assert.include(over.widest, '(x 0, y 0, width 820, height 1) text "planted wide"')
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 
   for (const [name, positioned, named] of [["escapes a clipping box that is not its containing block", false, true], ["is clipped by a clipping box that is its containing block", true, false]] as const) {
     it(`overflowOf: a 900px absolute box ${name}: ${named ? "named" : "not named"}`, async () => {
@@ -287,7 +287,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
           assert.match(over.widest, /^div\.planted-abs right 900/, "and is named")
         } else assert.deepStrictEqual(over, { scrollWidth: 800, widest: "none past the viewport" })
       } finally { await walk.close() }
-    }, 120_000)
+    }, scaled(120_000))
   }
 
   it("overflowOf says none past the viewport where nothing is", async () => {
@@ -298,10 +298,10 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       await walk.page.locator(".frame.narrow").waitFor()
       assert.deepStrictEqual(await overflowOf(walk.page), { scrollWidth: 800, widest: "none past the viewport" })
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 
   it("a key that writes on its own fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "d") fetch("/shem/counter", { method: "POST", body: "{}" }) })`
     assert.match(await failureOf(plant, ["d"]) ?? "", /d: a single-letter key wrote on its own: POST/)
-  }, 120_000)
+  }, scaled(120_000))
 })

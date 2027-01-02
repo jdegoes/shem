@@ -8,15 +8,15 @@ import { copy } from "../../../src/core/copy.ts"
 import { Screen } from "../../../src/core/console.ts"
 import { linkOf, pathOf } from "../../../src/core/routes.ts"
 import { actorScreen } from "../../../src/core/screen.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, walk: Walk, cart: string
 beforeAll(async () => {
   servers = await startServers()
   walk = await startWalk({ servers })
   cart = (JSON.parse(servers.dev.shem(["actors", "cart", "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors[0]!.key
-}, 120_000)
-afterAll(async () => { await walk?.close(); await servers?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await walk?.close(); await servers?.stop() }, scaled(30_000))
 
 /** Each screen the router has. */
 const SCREENS: Record<Screen["_tag"], () => Screen> = {
@@ -42,12 +42,12 @@ describe("the web footer, once settled", () => {
       // (a link keeps the tab a path drops)
       await walk.page.goto(`${servers.web.origin}${name in TABS ? linkOf({ connection: "local", screen: screen() }) : `${pathOf(screen())}?connection=local`}`)
       const footer = walk.page.locator("footer.statusbar")
-      await walk.page.waitForFunction((re) => new RegExp(re).test(document.querySelector("footer.statusbar")?.textContent ?? ""), WRITES.source, { timeout: 30_000 })
+      await walk.page.waitForFunction((re) => new RegExp(re).test(document.querySelector("footer.statusbar")?.textContent ?? ""), WRITES.source, { timeout: scaled(30_000) })
       let text = await footer.textContent() ?? ""
       for (const end = Date.now() + SETTLE_MS; ASKING.test(text) && Date.now() < end;) {
         await walk.page.waitForTimeout(50)
         text = await footer.textContent() ?? ""
       }
       assert.notMatch(text, ASKING, `${name}: a capability still reads ${copy.frame.unknown} ${SETTLE_MS} ms after the footer was drawn`)
-    }, 60_000)
+    }, scaled(60_000))
 })

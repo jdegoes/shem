@@ -20,7 +20,7 @@ import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
 import { answerFitOf, captionFitOf, frameFitOf, headFitOf, noteFitOf, toggleFitOf } from "./layout-checks.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, cart: string, counters: ReadonlyArray<string>
 const RUNNING = "h-running"
@@ -53,8 +53,8 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart"], provider: "sqlite" }]) }
   })
   played = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 const LIST = 'main section[aria-label^="Actors"]:not([hidden])'
 const TAB = "main section.invocations"
@@ -103,11 +103,11 @@ describe("the actor detail's layout (ticket 458)", () => {
       }
       // (7, 8) the Invocations tab over the stub, its running invocation shown
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("cart", cart, "invocations") })}`)
-      await walk.page.locator(`${TAB} .frame-card.shown .seg`).waitFor({ timeout: 20_000 })
+      await walk.page.locator(`${TAB} .frame-card.shown .seg`).waitFor({ timeout: scaled(20_000) })
       await settle(walk)
       gather("7: the Invocations toggle", await toggleFitOf(walk, TAB))
       gather("8: the Invocations card heads", await captionFitOf(walk, TAB))
       assert.deepStrictEqual(failed, [], failed.join("\n"))
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

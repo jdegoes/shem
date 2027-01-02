@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch, quiet, trackedPage } from "./walk.ts"
+import { launch, quiet, scaled, trackedPage } from "./walk.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { fontFiles } from "../../../src/web/style.ts"
@@ -22,8 +22,8 @@ beforeAll(async () => {
   browser = await launch()
   page = await trackedPage(browser)
   page.on("request", (r) => { requested.push(r.url()) })
-}, 120_000)
-afterAll(async () => { await browser?.close(); await web?.stop(); await dev?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await browser?.close(); await web?.stop(); await dev?.stop() }, scaled(30_000))
 
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`
 
@@ -92,11 +92,11 @@ describe("shem console --web, keyboard only", () => {
     // a turn made now reaches the actor's tail
     await streaming
     await dev.post(`/cart/${encodeURIComponent(target)}/put`, { sku: "tea", qty: 1 })
-    await page.getByRole("grid", { name: "Events" }).getByText("put").first().waitFor({ timeout: 10_000 })
+    await page.getByRole("grid", { name: "Events" }).getByText("put").first().waitFor({ timeout: scaled(10_000) })
     await accessible("the Events tab")
     await page.keyboard.press("1")
     assert.strictEqual(await page.getByRole("tab", { name: "1 State" }).getAttribute("aria-selected"), "true")
-    await page.getByText(/"sku": "tea"/).waitFor({ timeout: 10_000 })
+    await page.getByText(/"sku": "tea"/).waitFor({ timeout: scaled(10_000) })
     await page.keyboard.press("Escape")
     await page.getByRole("heading").waitFor({ state: "detached" })
     await grid.waitFor()

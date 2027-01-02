@@ -11,7 +11,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
-import { boxesOf, browserName, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { boxesOf, browserName, overlapsOf, pastOf, scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, withCf: Servers, cfConsole: WebConsole, sqliteStub: Stub, withLack: Servers, lackConsole: WebConsole
 beforeAll(async () => {
@@ -28,10 +28,10 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "lacking", url: sqliteStub.url, types: ["counter", "cart", "support"], provider: "sqlite" }]) }
   })
   withLack = { dev: servers.dev, web: lackConsole, stop: async () => { await lackConsole.stop() } }
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await lackConsole?.stop(); await sqliteStub?.close(); await cfConsole?.stop(); await stub?.close(); await servers?.stop()
-}, 60_000)
+}, scaled(60_000))
 
 const L = copy.web.list, V = copy.web.views
 const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
@@ -101,7 +101,7 @@ describe("the Actors screen, keyboard only", () => {
       await walk.page.reload()
       await saved.waitFor()
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("d on two marked rows of one type compares them side by side (use case 45)", async () => {
     const walk = await startWalk({ servers })
@@ -126,7 +126,7 @@ describe("the Actors screen, keyboard only", () => {
       await walk.press("Escape")
       await loaded(walk, 3)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("the cost notice: on the Cloudflare connection the list asks first; List them reads, by hand after", async () => {
     const walk = await startWalk({ servers: withCf })
@@ -144,7 +144,7 @@ describe("the Actors screen, keyboard only", () => {
       const actors = walk.page.locator('[data-entry="actors"]')
       assert.include(await actors.textContent(), copy.none)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("a type the server lacks (ticket 520): the others' actors and counts shown, it named as not served", async () => {
     const walk = await startWalk({ servers: withLack })
@@ -169,7 +169,7 @@ describe("the Actors screen, keyboard only", () => {
       await list(walk).getByText(said, { exact: true }).waitFor()
       assert.strictEqual(await list(walk).locator('[data-part="unread"]').count(), 0, "said once, in place of the rows")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })
 
 describe("the Actors screen beside the detail", () => {
@@ -215,5 +215,5 @@ describe("the Actors screen beside the detail", () => {
       await walk.press("Escape")
       await loaded(walk, 5)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

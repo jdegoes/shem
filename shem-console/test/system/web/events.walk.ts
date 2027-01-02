@@ -15,7 +15,7 @@ import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Firehose, startFirehose } from "../../fixture/firehose.ts"
 import { hookMs } from "../../fixture/providers.ts"
 import { startDev, type Dev } from "../../fixture/shem-dev.ts"
-import { startWalk, type Walk } from "./walk.ts"
+import { scaled, startWalk, type Walk } from "./walk.ts"
 
 const CLUSTER = process.env.SHEM_CONSOLE_CLUSTER === "1"
 let dev: Dev, hose: Firehose, golem: Stub, cluster: ClusterApp | undefined, web: WebConsole
@@ -34,7 +34,7 @@ beforeAll(async () => {
     }
   })
 }, CLUSTER ? hookMs(180_000) : 180_000)
-afterAll(async () => { await web?.stop(); await cluster?.stop(); await golem?.close(); await hose?.close(); await dev?.stop() }, 60_000)
+afterAll(async () => { await web?.stop(); await cluster?.stop(); await golem?.close(); await hose?.close(); await dev?.stop() }, scaled(60_000))
 
 const servers = () => ({ dev, web, stop: async () => {} })
 const screen = (walk: Walk) => walk.page.locator('main section[aria-label="Events"]')
@@ -53,7 +53,7 @@ describe("the Events screen, keyboard only", () => {
     try {
       await open(walk, "hose")
       // (the cap: 1 000 kept, of more than 1 000 in the last minute, at 500 a second)
-      await walk.page.waitForFunction(() => /^showing 1 000 of [\d ]+ in the last minute \(cap\)$/.test(document.querySelector('main section[aria-label="Events"] .bar .count')?.textContent ?? ""), null, { timeout: 30_000 })
+      await walk.page.waitForFunction(() => /^showing 1 000 of [\d ]+ in the last minute \(cap\)$/.test(document.querySelector('main section[aria-label="Events"] .bar .count')?.textContent ?? ""), null, { timeout: scaled(30_000) })
       assert.strictEqual(await grid(walk).getAttribute("aria-rowcount"), "1000")
       const inWindow = Number(/of ([\d ]+) in/.exec((await countText(walk))!)![1]!.replace(/ /g, ""))
       assert.isAbove(inWindow, 1000)
@@ -88,14 +88,14 @@ describe("the Events screen, keyboard only", () => {
       assert.deepStrictEqual([...new Set(wires)], ["end"])
       assert.match((await screen(walk).locator(".qbar .count").textContent())!, /^[\d ]+ match$/)
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 
   it("Golem: the unsupported state, never an empty table", async () => {
     const walk = await startWalk({ servers: servers() })
     try {
       await open(walk, "golem")
       const region = screen(walk).getByRole("region", { name: copy.events.unsupported.golem.title })
-      await region.waitFor({ timeout: 30_000 })
+      await region.waitFor({ timeout: scaled(30_000) })
       assert.include(await region.textContent(), copy.events.unsupported.golem.text)
       assert.strictEqual(await grid(walk).count(), 0, "no table")
       assert.strictEqual(await screen(walk).getByText(copy.tail.waiting).count(), 0, "no waiting line")
@@ -103,7 +103,7 @@ describe("the Events screen, keyboard only", () => {
       await walk.press("p")
       assert.strictEqual(await region.count(), 1, "p changes nothing there")
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 })
 
 describe.runIf(CLUSTER)("the Events screen on a Cluster server (shem-cluster's harness)", () => {
@@ -112,7 +112,7 @@ describe.runIf(CLUSTER)("the Events screen on a Cluster server (shem-cluster's h
     try {
       await open(walk, "cluster")
       const note = screen(walk).getByRole("note")
-      await note.waitFor({ timeout: 30_000 })
+      await note.waitFor({ timeout: scaled(30_000) })
       assert.match((await note.textContent())!, /^Events are not served by Cluster Cluster has no event stream: the console reads changes by polling inspect of 3 actors, every 5 s\.$/)
       const key = cluster!.keys[0]!
       // (a call each second until a poll shows it: the first poll is the baseline, the next one sees the change)
@@ -126,5 +126,5 @@ describe.runIf(CLUSTER)("the Events screen on a Cluster server (shem-cluster's h
       }
       await walk.axe("Events on Cluster")
     } finally { await walk.close() }
-  }, 180_000)
+  }, scaled(180_000))
 })

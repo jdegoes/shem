@@ -13,7 +13,7 @@ import { linkOf } from "../../../src/core/routes.ts"
 import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
-import { type Servers, startServers, startWalk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, target: string
 const RUNNING = "h-running"
@@ -45,32 +45,32 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart"], provider: "sqlite" }]) }
   })
   played = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 describe("the Invocations tab, keyboard only", () => {
   it("x shows disabled with its reason and says it; Enter, Enter: the call step opens the cart's History", async () => {
     const walk = await startWalk({ servers: played })
     try {
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("cart", target, "invocations") })}`)
-      await walk.page.locator(`[data-row="${RUNNING}"]`).waitFor({ timeout: 20_000 })
+      await walk.page.locator(`[data-row="${RUNNING}"]`).waitFor({ timeout: scaled(20_000) })
         .catch(async (e) => { throw new Error(`${String(e)}; at ${walk.page.url()}, the page read: ${(await walk.page.locator("main").textContent())?.slice(0, 1500)}`) })
       const off = walk.page.locator('footer.statusbar [data-off="x"]')
-      await off.waitFor({ timeout: 10_000 })
+      await off.waitFor({ timeout: scaled(10_000) })
       assert.strictEqual(await off.getAttribute("title"), copy.invocations.interruptOff)
       assert.strictEqual(await off.getAttribute("aria-disabled"), "true")
       assert.isTrue(await walk.page.locator('[data-action="interrupt"]').isDisabled(), "the row's Interrupt is disabled")
       await walk.press("x")
-      await walk.page.getByText(copy.invocations.interruptOff, { exact: true }).first().waitFor({ timeout: 10_000 })
+      await walk.page.getByText(copy.invocations.interruptOff, { exact: true }).first().waitFor({ timeout: scaled(10_000) })
       assert.isAbove(await walk.page.getByText(copy.invocations.degraded.steps, { exact: true }).count(), 0, "the degraded state said")
       // (Enter shows its sequence with the keys on its steps; Enter on the call step opens the actor it reached)
       await walk.press("Enter")
-      await walk.page.locator('[data-step="call"][aria-current="true"]').waitFor({ timeout: 10_000 })
+      await walk.page.locator('[data-step="call"][aria-current="true"]').waitFor({ timeout: scaled(10_000) })
       await walk.press("Enter")
-      await walk.page.locator('[role="tabpanel"][data-tab="history"]').waitFor({ timeout: 10_000 })
+      await walk.page.locator('[role="tabpanel"][data-tab="history"]').waitFor({ timeout: scaled(10_000) })
       assert.strictEqual(await walk.page.getByRole("tab", { selected: true }).textContent(), `2 ${copy.tabs.history}`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   describe("interrupt", () => {
     it.todo("x on a running invocation interrupts it from the tab; it ends interrupted (lands with #216 and #247)")

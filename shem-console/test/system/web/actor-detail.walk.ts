@@ -9,7 +9,7 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, web: WebConsole, troubled: Servers, target: string
 beforeAll(async () => {
@@ -30,8 +30,8 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart"], provider: "sqlite" }]) }
   })
   troubled = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 const F = copy.web.frame
 const path = (walk: Walk) => { const u = new URL(walk.page.url()); return `${u.pathname}${u.search}` }
@@ -51,7 +51,7 @@ const openTarget = async (walk: Walk) => {
 /** The detail as it opened: at Timers, the late timer focused, the band naming it, the status as inspected. */
 const atTrouble = async (walk: Walk, from: string) => {
   const panel = walk.page.locator('[role="tabpanel"][data-tab="timers"]')
-  await panel.waitFor({ timeout: 20_000 })
+  await panel.waitFor({ timeout: scaled(20_000) })
   assert.include(await panel.locator('[aria-current="true"]').textContent(), "t-late", `${from}: the late timer focused`)
   assert.strictEqual(await walk.page.locator('[data-trouble="overdue-timer"]').count(), 1, `${from}: the band`)
   assert.include(await walk.page.locator(".detail-status").textContent(), copy.actor.asInspected, `${from}: the status as inspected`)
@@ -84,11 +84,11 @@ describe("the actor detail, keyboard only: opened from each list at its trouble"
       await streaming
       const events = path(walk)
       await servers.dev.post(`/cart/${encodeURIComponent(target)}/put`, { sku: "tea", qty: 1 })
-      await walk.page.locator('main section:not([hidden]) [role="grid"] [data-row]').first().waitFor({ timeout: 10_000 })
+      await walk.page.locator('main section:not([hidden]) [role="grid"] [data-row]').first().waitFor({ timeout: scaled(10_000) })
       await openTarget(walk)
       await atTrouble(walk, "the Events tail")
       await walk.press("Escape")
       assert.strictEqual(path(walk), events, "Esc: back to the Events tail")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

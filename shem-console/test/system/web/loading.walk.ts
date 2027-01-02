@@ -6,14 +6,14 @@
 import { afterAll, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
-import { launch, quiet, type Servers, startServers, trackedPage } from "./walk.ts"
+import { launch, quiet, scaled, type Servers, startServers, trackedPage } from "./walk.ts"
 
 let servers: Servers, browser: Browser
 beforeAll(async () => {
   servers = await startServers()
   browser = await launch()
-}, 180_000)
-afterAll(async () => { await browser?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await browser?.close(); await servers?.stop() }, scaled(60_000))
 
 const LISTS = /\/connections\/local\/shem\/(counter|cart)\?/
 /** How long the walk waits after the page loads before it looks for the frame (ticket 442). */
@@ -41,36 +41,36 @@ const frame = async (path: string, hold: RegExp, words: string, busy: string, an
     // (the walk looks only after a wait, ticket 442: a frame still drawn then is held by the hold, not one that
     //  passed before an unheld read answered, which a fast look would catch only by luck)
     await new Promise((go) => setTimeout(go, LOOK_AFTER_MS))
-    await page.getByText(words, { exact: false }).first().waitFor({ timeout: 10_000 })
-    await page.locator(`${busy}[aria-busy="true"]`).first().waitFor({ timeout: 10_000 })
+    await page.getByText(words, { exact: false }).first().waitFor({ timeout: scaled(10_000) })
+    await page.locator(`${busy}[aria-busy="true"]`).first().waitFor({ timeout: scaled(10_000) })
     release()
     await quiet(page)
-    await page.getByText(answered).first().waitFor({ timeout: 10_000 })
-    await page.getByText(words, { exact: false }).waitFor({ state: "detached", timeout: 10_000 })
-    await page.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: 10_000 })
+    await page.getByText(answered).first().waitFor({ timeout: scaled(10_000) })
+    await page.getByText(words, { exact: false }).waitFor({ state: "detached", timeout: scaled(10_000) })
+    await page.locator('[aria-busy="true"]').waitFor({ state: "detached", timeout: scaled(10_000) })
   } finally { release(); await page.context().close() }
 }
 
 describe("the web's loading frames in a browser (#417)", () => {
   it("the list held: Loading actors…, its section busy; then the actors", async () => {
     await frame("/?connection=local", LISTS, copy.list.loading, "section", /5 actors/)
-  }, 60_000)
+  }, scaled(60_000))
 
   it("the first reads held: ◌ connecting; then ● live", async () => {
     await frame("/?connection=local", FIRST_READS, copy.frame.live.connecting, "section", copy.frame.live.live)
-  }, 60_000)
+  }, scaled(60_000))
 
   it("the counts held: the sidebar's entries counting, the sidebar busy; then the counts", async () => {
     await frame("/?connection=local", LISTS, `counter${copy.frame.counting}`, "aside", "counter")
-  }, 60_000)
+  }, scaled(60_000))
 
   it("an actor's read held: Loading the actor…, its section busy; then its state", async () => {
     const key = keyOf("cart")
     await frame(`/actors/cart/${encodeURIComponent(key)}?connection=local`, new RegExp(`/connections/local/shem/cart/${encodeURIComponent(key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
       copy.detail.loading, "section", /owner-/)
-  }, 60_000)
+  }, scaled(60_000))
 
   it("Overview's counts held: Counting actors…; then the counts", async () => {
     await frame("/overview?connection=local", LISTS, copy.overview.types.loading, "aside", copy.overview.types.title)
-  }, 60_000)
+  }, scaled(60_000))
 })

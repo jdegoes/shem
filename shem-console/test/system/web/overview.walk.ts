@@ -9,7 +9,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { type Servers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startWalk, type Walk } from "./walk.ts"
 
 const O = copy.overview
 let main: Dev, empty: Dev, golem: Stub, servers: Servers
@@ -25,12 +25,12 @@ beforeAll(async () => {
     }
   })
   servers = { dev: main, web, stop: async () => { await web.stop() } }
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await servers?.stop()
   await golem?.close()
   await Promise.all([main?.stop(), empty?.stop()])
-}, 60_000)
+}, scaled(60_000))
 
 const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
 const card = (walk: Walk, id: string) => walk.page.locator(`[data-card="${id}"]`)
@@ -78,7 +78,7 @@ describe("Overview, keyboard only, on each connection", () => {
       await settle(walk)
       await walk.page.locator('section[aria-label="Overview"]').waitFor()
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("empty: no actors yet, with the call that makes one; the marks still said", async () => {
     const walk = await startWalk({ servers })
@@ -91,7 +91,7 @@ describe("Overview, keyboard only, on each connection", () => {
       await degraded(walk)
       await walk.axe("overview: empty")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("golem past 10 000 agents: the 501 with instead said in its card, every count —, the other cards untouched", async () => {
     const walk = await startWalk({ servers })
@@ -101,11 +101,11 @@ describe("Overview, keyboard only, on each connection", () => {
       await card(walk, "types").getByText(/instead: golem agent list/).waitFor()
       for (const type of main.types) assert.strictEqual(await walk.page.locator(`[data-type="${type}"] .num`).textContent(), copy.none)
       assert.strictEqual(await walk.page.getByRole("heading", { name: `${copy.none} actors on golem` }).count(), 1)
-      assert.isNull(await walk.page.getByText(/No actors yet/).elementHandle({ timeout: 100 }).catch(() => null), "a refusal is not empty")
+      assert.isNull(await walk.page.getByText(/No actors yet/).elementHandle({ timeout: scaled(100) }).catch(() => null), "a refusal is not empty")
       await degraded(walk)
       await walk.axe("overview: golem")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("loading: while the counts are held, the card says it is counting; then the counts", async () => {
     const walk = await startWalk({ servers })
@@ -123,5 +123,5 @@ describe("Overview, keyboard only, on each connection", () => {
       await walk.page.waitForFunction(() => document.querySelector('[data-type="counter"] .num')?.textContent === "3")
       assert.notInclude(await card(walk, "types").textContent(), O.types.loading)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

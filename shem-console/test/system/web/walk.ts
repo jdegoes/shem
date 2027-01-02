@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, firefox, type Page, webkit
 import { expect, onTestFailed, onTestFinished } from "vitest"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, type StartOptions, startDev } from "../../fixture/shem-dev.ts"
+import { LAUNCH_MS, QUIET_WATCH_MS, scaled, SECOND_LOOK_MS, STEP_MS, WAIT_MS } from "./bounds.ts"
 import { judge, type PageState, isLeavingError } from "./walk-judge.ts"
 
 export type BrowserName = "chromium" | "firefox" | "webkit"
@@ -22,8 +23,20 @@ export const browserName = (): BrowserName => (process.env.SHEM_CONSOLE_BROWSER 
 export const launch = async (name: BrowserName = browserName()): Promise<Browser> => {
   // ($SHEM_CONSOLE_HEADED=1: a headed browser, whose scrollbars take room where the machine draws them so, as CI's
   //  Macs do; a headless Firefox draws none)
-  const browser = await ({ chromium, firefox, webkit })[name].launch({ headless: process.env.SHEM_CONSOLE_HEADED !== "1" })
+  const browser = bounded(await ({ chromium, firefox, webkit })[name].launch({ headless: process.env.SHEM_CONSOLE_HEADED !== "1", timeout: LAUNCH_MS }))
   return process.env.SHEM_CONSOLE_PLAY_AUDIT === "1" ? audited(browser) : browser
+}
+
+/** A browser whose contexts and pages take STEP_MS as their default action and navigation timeout (ticket 591):
+ *  Playwright's own 30 s, scaled, so a call that names no timeout is scaled too. */
+const bounded = (browser: Browser): Browser => {
+  const newContext = browser.newContext.bind(browser), newPage = browser.newPage.bind(browser)
+  const defaults = <C extends { setDefaultTimeout: (ms: number) => void; setDefaultNavigationTimeout: (ms: number) => void }>(c: C): C => {
+    c.setDefaultTimeout(STEP_MS); c.setDefaultNavigationTimeout(STEP_MS); return c
+  }
+  browser.newContext = async (...a) => defaults(await newContext(...a))
+  browser.newPage = async (...a) => defaults(await newPage(...a))
+  return browser
 }
 
 // Ticket 416's sweep of the walks (`$SHEM_CONSOLE_PLAY_AUDIT=1`): every page answers each fetch 300 ms late, and a
@@ -141,31 +154,11 @@ export const withServers = async <A>(options: StartOptions, fn: (s: Servers) => 
   try { return await fn(s) } finally { await s.stop() }
 }
 
-/** A walk step's bound (ticket 548, its Log): under a walk's 120 s test limit, so a step that never returns fails as
- *  itself, named, with the page's state, not as the test's timeout. Each is 20× the step's slowest time at background
- *  priority (`taskpolicy -c background`, about 3 to 5× faster than the Intel runner), and at most half the test
- *  limit. STEP_MS for a short step (settle: 1.2 s at most on Firefox so; a key: 0.5 s); WAIT_MS for the waits on the
- *  page's own work (quiet, a dead-control probe, the console drawn) and for axe. The probe's and quiet's slowest
- *  (about 20 s, Firefox) do not fit 20× under it, on purpose: they are a cost bug (tickets 549 and 555). */
-export const STEP_MS = 30_000
-export const WAIT_MS = 60_000
-/** The second look's click window (ticket 589): for a control that changed nothing in 400 ms, how long the page is
- *  watched after the click, ending at the first change that counts. A browser timeout, like STEP_MS and WAIT_MS
- *  (ticket 591 scales them). 10 s: ten times the 1 s late effect the walk's plant makes, for a runner that far
- *  slower, and a third of a step's bound. */
-export const SECOND_LOOK_MS = 10_000
-/** The second look's no-click watch (ticket 589): how long the page is watched, the whole time, for what it changes
- *  by itself, before the click. A browser timeout too (ticket 591). 2 s: twice the status bar's age's tick, once it
- *  ticks, and a fifth of the click window, so a second look costs about 2 s more than its click. A self-change with a
- *  longer lull (the age reads "just now" for 5 s) is not waited out: its region is marked (SELF_CHANGING). */
-export const QUIET_WATCH_MS = 2_000
-/** The artifacts plant's two-walk case's bound (ticket 615, artifacts-plant.walk.ts): two startWalk and close pairs on
- *  the slowest runner. A stated margin until ticket 591's factor lands: 180 s, 36x the two walks locally (about 5 s
- *  with their traces, at background priority), against the Intel runner's roughly 5x (ticket 591) and up to 20x
- *  (ticket 589's Problem); it was 60 s, 12x.
- *  `$SHEM_CONSOLE_PLANT_TWO_WALKS_MS` sets it: a seam for the parent case's reading of a timeout there. */
-export const PLANT_TWO_WALKS_MS = Number(process.env.SHEM_CONSOLE_PLANT_TWO_WALKS_MS ?? "") || 180_000
+// (the bounds, and the factor they are scaled by: bounds.ts, ticket 591)
+export { LAUNCH_MS, PLANT_CLOSE_HOLD_MS, PLANT_CLOSING_MS, PLANT_TWO_WALKS_MS, PLANTED_STEP_MS, QUIET_WATCH_MS, scaled, SECOND_LOOK_MS, STEP_MS, WAIT_MS } from "./bounds.ts"
 const AXE_MS = WAIT_MS
+/** How long a stuck step's note waits for the page to answer (2 s, scaled: ticket 591). */
+const NOTE_MS = scaled(2_000)
 
 /** Where the page is, for a stuck step's message: its address, what holds it busy, and the focus. Bounded too, as
  *  a page that is stuck may not answer. */
@@ -176,7 +169,7 @@ const pageNote = async (page: Page): Promise<string> => {
     const f = document.activeElement
     return `busy regions [${busy.join(", ")}], fetches ${b?.fetches ?? "?"}, streams opening ${b?.streams.size ?? "?"}, focus ${f === null ? "none" : `${f.tagName.toLowerCase()}${f.id === "" ? "" : `#${f.id}`} "${(f.getAttribute("aria-label") ?? f.textContent ?? "").trim().slice(0, 40)}"`}`
   })
-  const note = await Promise.race([read.catch((e: Error) => `its state unread (${e.message.split("\n")[0]})`), new Promise<string>((go) => setTimeout(() => go("its state unread: the page did not answer in 2 s"), 2_000))])
+  const note = await Promise.race([read.catch((e: Error) => `its state unread (${e.message.split("\n")[0]})`), new Promise<string>((go) => setTimeout(() => go(`its state unread: the page did not answer in ${NOTE_MS / 1000} s`), NOTE_MS))])
   return `page ${page.url()}: ${note}`
 }
 

@@ -21,7 +21,7 @@ import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, type Table, tableOf } from "../../fixture/capability-stub.ts"
 import { layoutOf, trackEdgesOf } from "./layout-checks.ts"
-import { type Servers, startServers, startWalk, step, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, step, type Walk } from "./walk.ts"
 
 const T = copy.tabs207
 let servers: Servers, stub: Stub, web: WebConsole, played: Servers, target: string, turn: number
@@ -72,8 +72,8 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: stub.url, types: ["counter", "cart", "support"], provider: "sqlite" }]) }
   })
   played = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 const TAB = "main section.detailtab"
 const LIST = 'main section[aria-label^="Actors"]:not([hidden])'
@@ -106,13 +106,13 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
     try {
       await walk.page.setViewportSize({ width: size.width, height: size.height })
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("cart", target, "modes") })}`)
-      await walk.page.locator(`${TAB} [data-mode]`).first().waitFor({ timeout: 20_000 })
+      await walk.page.locator(`${TAB} [data-mode]`).first().waitFor({ timeout: scaled(20_000) })
         .catch(async (e) => { throw new Error(`${String(e)}; at ${walk.page.url()}, the page read: ${(await walk.page.locator("main").textContent())?.slice(0, 1500)}`) })
       if (size.list) assert.isTrue(await walk.page.locator(LIST).isVisible(), `at ${size.width}: the list is open beside the detail`)
       const failed: Array<string> = []
       for (const t of TABS) {
         await walk.press(t.key)
-        await walk.page.locator(`${TAB}.t-${t.tab} ${t.drawn}`).first().waitFor({ timeout: 10_000 })
+        await walk.page.locator(`${TAB}.t-${t.tab} ${t.drawn}`).first().waitFor({ timeout: scaled(10_000) })
         await settle(walk)
         failed.push(...await failuresOf(walk, `at ${size.width}, ${t.tab}`))
         if (t.tab === "timers") {
@@ -134,7 +134,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
           const off = walk.page.locator('footer.statusbar [data-off="x"]')
           assert.strictEqual(await off.getAttribute("title"), T.timers.cancelOff)
           await walk.press("x")
-          await walk.page.getByText(T.timers.cancelOff, { exact: true }).first().waitFor({ timeout: 10_000 })
+          await walk.page.getByText(T.timers.cancelOff, { exact: true }).first().waitFor({ timeout: scaled(10_000) })
         }
         if (t.tab === "graph") {
           // (ticket 550: the static edges, each labelled by its kind, the empty kind said so, beside the neighbours)
@@ -153,7 +153,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
           // (v: the path as a list, as a screen reader reads it: a list, named, of its modes)
           await walk.press("v")
           const list = walk.page.getByRole("list", { name: T.modes.listCaption(2) })
-          await list.waitFor({ timeout: 10_000 })
+          await list.waitFor({ timeout: scaled(10_000) })
           const items = await list.getByRole("listitem").allTextContents()
           assert.deepStrictEqual(items.map((i) => i.replace(/\s+/g, " ").trim()), [`checking-out ${T.modes.now(turn)}`, `${T.modes.nested} checking-out: awaiting-payment ${T.modes.now(turn)}`])
           failed.push(...await failuresOf(walk, `at ${size.width}, the modes list`))
@@ -167,23 +167,23 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       }
       // (Enter on Graph's first neighbour, the counter it calls, opens it)
       await walk.press("7")
-      await walk.page.locator(`${TAB}.t-graph [data-row][aria-current="true"]`).waitFor({ timeout: 10_000 })
+      await walk.page.locator(`${TAB}.t-graph [data-row][aria-current="true"]`).waitFor({ timeout: scaled(10_000) })
       await walk.press("Enter")
-      await walk.page.waitForURL(/\/actors\/counter\//, { timeout: 10_000 })
+      await walk.page.waitForURL(/\/actors\/counter\//, { timeout: scaled(10_000) })
       assert.deepStrictEqual(failed, [], failed.join("\n"))
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   for (const size of SIZES) it(`at ${size.width}x${size.height}: a harness's Agent tab fits; x opens the Interrupt dialog naming prompt, spend and tool call`, async () => {
     const walk = await startWalk({ servers: played })
     try {
       await walk.page.setViewportSize({ width: size.width, height: size.height })
       await walk.page.goto(`${web.origin}${linkOf({ connection: "stub", screen: actorScreen("support", SUPPORT, "agent") })}`)
-      await walk.page.locator(`${TAB}.t-agent [data-entry]`).first().waitFor({ timeout: 20_000 })
+      await walk.page.locator(`${TAB}.t-agent [data-entry]`).first().waitFor({ timeout: scaled(20_000) })
         .catch(async (e) => { throw new Error(`${String(e)}; at ${walk.page.url()}, the page read: ${(await walk.page.locator("main").textContent())?.slice(0, 1500)}`) })
       // (ticket 551: the budget, a bar per running prompt by its handle, read as a screen reader reads a meter)
       const meters = walk.page.locator(`${TAB}.t-agent`).getByRole("meter")
-      await step("the budget bars drawn", () => meters.nth(1).waitFor({ timeout: 20_000 }), walk.page)
+      await step("the budget bars drawn", () => meters.nth(1).waitFor({ timeout: scaled(20_000) }), walk.page)
       // (ticket 557: the at-limit row says so in its label, and every track starts and ends at the same x; gathered,
       //  so one run names every miss)
       const budget: Array<string> = []
@@ -200,7 +200,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       assert.deepStrictEqual(failed, [], failed.join("\n"))
       await walk.press("x")
       const dialog = walk.page.getByRole("dialog", { name: T.dialog.title("support", SUPPORT) })
-      await dialog.waitFor({ timeout: 10_000 })
+      await dialog.waitFor({ timeout: scaled(10_000) })
       // (the dialog's SPEND row: each running prompt's steps of the limit, by its handle)
       const spendRow = "p-running: 3 of 16 steps; p-second: 16 of 16 steps · at limit"
       const text = (await dialog.textContent()) ?? ""
@@ -216,7 +216,7 @@ describe("the detail's Modes, Timers, Outbox, Graph and Agent tabs, keyboard onl
       assert.deepStrictEqual(spilled, [], `at ${size.width}, the Interrupt dialog's SPEND row: ${spilled.join("; ")}`)
       assert.isAbove(await dialog.getByText(spendRow, { exact: true }).count(), 0, "the SPEND row drawn as one value")
       await walk.press("Escape")
-      await dialog.waitFor({ state: "detached", timeout: 10_000 })
+      await dialog.waitFor({ state: "detached", timeout: scaled(10_000) })
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

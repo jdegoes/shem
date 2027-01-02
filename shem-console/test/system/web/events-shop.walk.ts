@@ -9,7 +9,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { type Servers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startWalk, type Walk } from "./walk.ts"
 
 let shop: Dev, golem: Stub, web: WebConsole
 beforeAll(async () => {
@@ -20,8 +20,8 @@ beforeAll(async () => {
   web = await startWebConsole(shop, {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "golem", url: golem.url, types: shop.types, provider: "golem" }]) }
   })
-}, 240_000)
-afterAll(async () => { await web?.stop(); await golem?.close(); await shop?.stop() }, 60_000)
+}, scaled(240_000))
+afterAll(async () => { await web?.stop(); await golem?.close(); await shop?.stop() }, scaled(60_000))
 
 const servers = (): Servers => ({ dev: shop, web, stop: async () => {} })
 const SECTION = 'main section[aria-label="Events"]'
@@ -80,7 +80,7 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       await openEvents(walk, width)
       // (rows in the tail: an order created, its init wire, and the long keys of the seed's orders)
       const id = createOrder()
-      await walk.page.waitForFunction(([sel, id]) => document.querySelector(`${sel} [role="grid"] tbody`)?.textContent?.includes(id!) === true, [SECTION, id], { timeout: 10_000 })
+      await walk.page.waitForFunction(([sel, id]) => document.querySelector(`${sel} [role="grid"] tbody`)?.textContent?.includes(id!) === true, [SECTION, id], { timeout: scaled(10_000) })
       await settle(walk)
       const { card, columns, note } = await columnsOf(walk)
       const say = columns.map((c) => `${c.head} room ${Math.round(c.room)} widest ${Math.round(c.widest)}${c.cut.length > 0 ? ` cut ${JSON.stringify(c.cut)}` : ""}`).join("; ")
@@ -95,7 +95,7 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       if (gone.length === 0) assert.isNull(note, `at ${width}px`)
       else assert.strictEqual(note, copy.list.hiddenColumns(gone), `at ${width}px: ${say}`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("at 1440x900: an order created while Events is live shows in the tail and in the sidebar's count, within the budget", async () => {
     const walk = await startWalk({ servers: servers() })
@@ -103,7 +103,7 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       await openEvents(walk, 1440)
       const count = (type: string) => walk.page.locator(`aside.sidebar [data-entry="type:${type}"] .count`).textContent()
       // (the counts read once: until then they are "…")
-      await walk.page.waitForFunction(() => /^\d+$/.test(document.querySelector('aside.sidebar [data-entry="type:order"] .count')?.textContent ?? ""), undefined, { timeout: 30_000 })
+      await walk.page.waitForFunction(() => /^\d+$/.test(document.querySelector('aside.sidebar [data-entry="type:order"] .count')?.textContent ?? ""), undefined, { timeout: scaled(30_000) })
       const before = Number(await count("order"))
       const t0 = Date.now()
       const id = createOrder()
@@ -113,7 +113,7 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       assert.isNotNull(counted, `the sidebar's order count is ${await count("order")} ${BUDGET_MS} ms after the create, not ${before + 1} (the row showed at ${row} ms)`)
       assert.strictEqual(await walk.page.locator("aside.sidebar .age").count(), 0, "counts the stream keeps current say no age")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("at 1440x900 on Golem, where a listing is capped: Events reads no counts, and the sidebar says how old they are", async () => {
     const walk = await startWalk({ servers: servers() })
@@ -122,16 +122,16 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       await walk.page.goto(`${web.origin}/events?connection=golem`)
       await walk.page.locator(SECTION).waitFor()
       const age = walk.page.locator('aside.sidebar [data-entry="actors"] .age')
-      await age.waitFor({ timeout: 30_000 })
+      await age.waitFor({ timeout: scaled(30_000) })
       const first = Number(/^counted (\d+) s ago$/.exec((await age.textContent())!)?.[1] ?? NaN)
       assert.isAtLeast(first, 0, (await age.textContent())!)
       // (it ages each second, as the clock ticks)
       await walk.page.waitForFunction((n) => {
         const m = /^counted (\d+) s ago$/.exec(document.querySelector('aside.sidebar [data-entry="actors"] .age')?.textContent ?? "")
         return m !== null && Number(m[1]) >= n + 2
-      }, first, { timeout: 10_000 })
+      }, first, { timeout: scaled(10_000) })
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("at 1440x900: the rate and Pause stand apart by the frame's spacing token", async () => {
     const walk = await startWalk({ servers: servers() })
@@ -145,5 +145,5 @@ describe("the Events screen over the shop seed (ticket 432)", () => {
       assert.isAbove(token, 0, "the spacing token is set")
       assert.isAtLeast(gap, token - 0.5, `the gap between the rate and Pause is ${gap}px, under --space-5 (${token}px)`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

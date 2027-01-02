@@ -3,7 +3,7 @@
 // no events stream, where the list still works and the tail says the route is missing.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser } from "playwright"
-import { launch, quiet, trackedPage } from "./walk.ts"
+import { launch, quiet, scaled, trackedPage } from "./walk.ts"
 import { type Stub, startStub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
@@ -14,8 +14,8 @@ beforeAll(async () => {
   ;[open, gated] = await Promise.all([startDev(), startDev({ gated: true })])
   stub = await startStub(tableOf("shem-before-events"), gated.url, gated.headers)
   browser = await launch()
-}, 180_000)
-afterAll(async () => { await browser?.close(); await stub?.close(); await open?.stop(); await gated?.stop() }, 30_000)
+}, scaled(180_000))
+afterAll(async () => { await browser?.close(); await stub?.close(); await open?.stop(); await gated?.stop() }, scaled(30_000))
 printLogOnFailure(() => [open, gated])
 
 const walk = async (target: { url: string; token: string | undefined }, events: RegExp) => {
@@ -27,7 +27,7 @@ const walk = async (target: { url: string; token: string | undefined }, events: 
     await page.keyboard.press(":")
     await page.keyboard.type("events")
     await page.keyboard.press("Enter")
-    await page.getByText(events).first().waitFor({ timeout: 10_000 })
+    await page.getByText(events).first().waitFor({ timeout: scaled(10_000) })
     // (the page's own reads and streams done first: the token's absence is read from the settled page, ticket 416)
     await quiet(page)
     return await page.content()

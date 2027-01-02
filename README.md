@@ -81,7 +81,12 @@ each script a job of its own. `properties` is three jobs there: its
 Firefox walks, its WebKit walks and its other tiers. Each runs `npm run
 properties -- --tiers <names>`, which runs only the named tiers, and
 installs only the browsers it walks in. A job gets 90 min, but 100 for
-the Intel runner's Firefox walks.
+the Intel runner's Firefox walks. On CI, before its build, each job
+times a fixed benchmark in each browser it walks in, against the
+Ubuntu x64 runner's, which passes with the bounds as written, and
+scales every browser test's timeout by the factor, clamped to 1 to 8,
+printed as `[run] factor`.
+Locally the factor is 1.
 One run goes at a time per branch: a run in progress finishes, and of
 the pushes made meanwhile only the newest runs next. On a machine with
 Docker, `scripts/linux-test.sh` in `shem-console` runs its `npm test`

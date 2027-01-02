@@ -11,7 +11,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { linkOf } from "../../../src/core/routes.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, stub: Stub, stubbed: WebConsole, keys: ReadonlyArray<string>
 beforeAll(async () => {
@@ -24,8 +24,8 @@ beforeAll(async () => {
     ...base.routes
   ] }, servers.dev.url, servers.dev.headers)
   stubbed = await startWebConsole({ url: stub.url, token: servers.dev.token })
-}, 180_000)
-afterAll(async () => { await stubbed?.stop(); await stub?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await stubbed?.stop(); await stub?.close(); await servers?.stop() }, scaled(60_000))
 
 const on = (web: WebConsole): Servers => ({ dev: servers.dev, web, stop: async () => {} })
 const dialog = (p: Page) => p.locator('dialog[data-part="invoke"][open]')
@@ -86,7 +86,7 @@ describe("Invoke, keyboard only", () => {
         await w.press("Escape")
         await dialog(w.page).waitFor({ state: "detached" })
       } finally { await w.close() }
-    }, 180_000)
+    }, scaled(180_000))
   }
 
   it("a Shem that answers ?methods with its listing: c keeps decision 967's note, and no dialog opens", async () => {
@@ -96,5 +96,5 @@ describe("Invoke, keyboard only", () => {
       await w.page.getByText(copy.writes.noMethodsOn(1)).first().waitFor()
       assert.strictEqual(await dialog(w.page).count(), 0)
     } finally { await w.close() }
-  }, 180_000)
+  }, scaled(180_000))
 })

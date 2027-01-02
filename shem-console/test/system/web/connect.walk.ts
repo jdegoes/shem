@@ -13,7 +13,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { boxesOf, overlapsOf, pastOf, type Servers, startWalk, type Walk } from "./walk.ts"
+import { boxesOf, overlapsOf, pastOf, scaled, type Servers, startWalk, type Walk } from "./walk.ts"
 
 const C = copy.connect
 const TOKEN_ENV = "SHEM_CONSOLE_WALK_TOKEN"
@@ -34,11 +34,11 @@ beforeAll(async () => {
   mkdirSync(join(dir, ".shem"))
   writeFileSync(join(dir, ".shem", "console.json"), JSON.stringify({ notes: [{ target: { type: "counter" }, text: NOTE, by: "ops" }] }))
   dev = await startDev({ gated: true })
-}, 120_000)
+}, scaled(120_000))
 afterAll(async () => {
   await dev?.stop()
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
-}, 30_000)
+}, scaled(30_000))
 
 const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
 const path = (walk: Walk) => { const u = new URL(walk.page.url()); return `${u.pathname}${u.search}` }
@@ -111,15 +111,15 @@ describe("Connect, keyboard only", () => {
       await typeIn(walk, "name", "second")
       // test it: what it answers
       await enter(walk, `.pane-form button:text-is("${C.buttons.test}")`)
-      await walk.page.locator(".pane-form .tested").waitFor({ timeout: 30_000 })
+      await walk.page.locator(".pane-form .tested").waitFor({ timeout: scaled(30_000) })
       assert.match(await walk.page.locator(".pane-form .tested").textContent() ?? "", /^It answers: \d of its routes served$/)
       assert.isAbove(await walk.page.locator(".pane-form .cap").count(), 0, "the map it tested is shown")
       await enter(walk, `.pane-form button:text-is("${C.buttons.save}")`)
-      await walk.page.locator('.conns [data-conn="second"]').waitFor({ timeout: 30_000 })
+      await walk.page.locator('.conns [data-conn="second"]').waitFor({ timeout: scaled(30_000) })
       assert.strictEqual(await cursorCard(walk), "second", "the connection added is picked")
       await ledeAgrees(walk, 1, "one saved")
       // its map: probed, marked so (degraded until #253)
-      await walk.page.locator(".pane-map").waitFor({ timeout: 30_000 })
+      await walk.page.locator(".pane-map").waitFor({ timeout: scaled(30_000) })
       assert.strictEqual(await walk.page.locator(".pane-map [data-source]").textContent(), C.probed)
       assert.strictEqual(await walk.page.locator(".pane-map .hint").first().textContent(), C.probedWhy)
       assert.include(await walk.page.locator('.pane-map [data-cap="Events"]').textContent(), C.state.on)
@@ -134,8 +134,8 @@ describe("Connect, keyboard only", () => {
       // switch: Enter on the connection whose map is shown opens it in this tab
       // (the page loads the connection's link in its place: the key is pressed bare, since a step's judge reads a page
       //  that is going; the page it loads is judged at the next step)
-      await Promise.all([walk.page.waitForURL(/connection=second/, { timeout: 30_000 }), walk.page.keyboard.press("Enter")])
-      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5", null, { timeout: 30_000 })
+      await Promise.all([walk.page.waitForURL(/connection=second/, { timeout: scaled(30_000) }), walk.page.keyboard.press("Enter")])
+      await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5", null, { timeout: scaled(30_000) })
       assert.match(path(walk), /^\/\?connection=second$/)
       assert.include(await walk.page.locator(".switcher .conn .name").textContent(), "second")
       // a pinned note (web-51): an actor of the type it is pinned on shows it in its header (the counters' list first)
@@ -150,7 +150,7 @@ describe("Connect, keyboard only", () => {
       assert.strictEqual(await note.first().getAttribute("title"), copy.notes.kept)
       await walk.axe("an actor's pinned note")
     } finally { await walk.close(); await servers.stop() }
-  }, 300_000)
+  }, scaled(300_000))
 })
 
 describe("Connect's layout", () => {
@@ -161,8 +161,8 @@ describe("Connect's layout", () => {
     servers = await consoleIn(join(dir, "layout"), {
       connections: [{ name: "staging-eu-west-with-a-name-long-enough-to-be-cut", url: dev.url, types: ["counter", "cart"], tokenEnv: TOKEN_ENV, colour: "sage" }]
     })
-  }, 120_000)
-  afterAll(async () => { await servers?.stop() }, 30_000)
+  }, scaled(120_000))
+  afterAll(async () => { await servers?.stop() }, scaled(30_000))
 
   for (const width of [760, BREAK - 1, BREAK, BREAK + 1, 1200, 1280, 1366, 1440])
     it(`at ${width}px: the cards and their cells never meet the pane, and nothing runs past its card`, async () => {
@@ -171,7 +171,7 @@ describe("Connect's layout", () => {
         await walk.page.setViewportSize({ width, height: 800 })
         await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
         await openConnect(walk)
-        await walk.page.locator(".pane-map").waitFor({ timeout: 30_000 })
+        await walk.page.locator(".pane-map").waitFor({ timeout: scaled(30_000) })
         for (const pane of ["map", "form"] as const) {
           if (pane === "form") { await walk.press("n"); await walk.page.locator(".pane-form").waitFor() }
           await settle(walk)
@@ -207,5 +207,5 @@ describe("Connect's layout", () => {
           }, { swatch: [], lede: [], tags: [] }, `at ${width}px, ${pane}: a card's text under its swatch, the lede against the list, or the tags off the chip style`)
         }
       } finally { await walk.close() }
-    }, 240_000)
+    }, scaled(240_000))
 })

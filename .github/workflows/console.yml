@@ -75,8 +75,15 @@ jobs:
             timeout: 100
     name: ${{ matrix.suite }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # (ticket 591: the job's limit is not scaled by the factor, which the job measures only once it runs, and a run
+    #  that passes takes no longer for larger bounds. The least headroom is the Intel runner's Firefox walks: 5620 s
+    #  before ticket 572 (run 53240096095) under its 100 min, 1.07x, and 3184 s after it, 1.88x; next, its npm test,
+    #  3939 s under 90 min, 1.37x)
     timeout-minutes: ${{ matrix.timeout || 90 }}
     env:
+      # (ticket 591, decision 1209: calibrate the browser tests' timeouts to this runner, test/calibrate.mjs; a run
+      #  without it, as a local one, keeps them as written)
+      SHEM_CONSOLE_CALIBRATE: "1"
       SHEM_CONSOLE_PLANT: ${{ inputs.plant }}
       SHEM_CONSOLE_START_BUDGET_MS: ${{ matrix.start_budget_ms }}
     steps:

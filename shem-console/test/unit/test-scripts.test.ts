@@ -60,6 +60,24 @@ describe("the test scripts", () => {
     assert.strictEqual(text.match(/run: npm (test|run properties)\b/gm)!.length, 2, "each script's step once")
   })
 
+  it("every tier that walks names its browser, each job installs its tiers' browsers, and every job calibrates (ticket 591)", () => {
+    const text = readFileSync(join(PACKAGE, "..", ".github", "workflows", "console.yml"), "utf8")
+    const walks = (t: Tier) => /vitest run --project (web|parity)\b/.test(t.command)
+    for (const t of [...TEST, ...PROPERTIES] as Array<Tier & { browser?: string }>) assert.strictEqual(t.browser !== undefined, walks(t), `${t.name}: a browser exactly when it walks`)
+    for (const t of PROPERTIES as Array<Tier & { browser?: string }>) {
+      const named = /SHEM_CONSOLE_BROWSER=(\w+)/.exec(t.command)?.[1]
+      if (t.browser !== undefined) assert.strictEqual(t.browser, named ?? "chromium", `${t.name}: the browser its command walks in`)
+    }
+    const suites = [...text.matchAll(/^\s*- suite: (\S+)\n(?:\s*tiers: "([^"]*)"\n)?\s*browsers: (.+)$/gm)]
+    for (const [, suite, tiers, browsers] of suites) {
+      const run = (suite === "test" ? TEST : selectTiers(PROPERTIES, tiers!)) as Array<Tier & { browser?: string }>
+      for (const t of run) if (t.browser !== undefined) assert.include(browsers!.split(" "), t.browser, `${suite}: ${t.name}'s browser is installed`)
+    }
+    // (set once, for every job, in the job's own env: CI is told apart by it, not guessed)
+    assert.strictEqual(text.match(/SHEM_CONSOLE_CALIBRATE/g)!.length, 1)
+    assert.match(text, /^ {6}SHEM_CONSOLE_CALIBRATE: "1"$/m)
+  })
+
   it("--tiers picks the named tiers in the run's order; an unknown name, or none, is an error naming the tiers (ticket 510)", () => {
     const names = (spec: string) => selectTiers(PROPERTIES, spec).map((t: Tier) => t.name)
     assert.deepStrictEqual(names("web on WebKit"), ["web on WebKit"])

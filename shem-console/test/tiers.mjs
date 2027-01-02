@@ -8,6 +8,9 @@
 // For `--changed <base>` (ticket 437, test/changed.mjs): `extends`, the plain tier a properties tier runs beside
 // (it runs only where that one does, on its files); `filter`, the command's own file filter, which the chosen files
 // must match.
+//
+// `browser`: the browser a tier walks in (ticket 591): test/run.mjs calibrates its factor for that browser's timeouts
+// before the build (test/calibrate.mjs) and gives it to the tier as `$SHEM_CONSOLE_FACTOR`.
 
 /** The build before the tiers: ../shem rebuilt when stale (test/shem-build.mjs, ticket 409), the copy of it, and the
  *  type check. Not run with --planted. */
@@ -17,9 +20,9 @@ export const BUILD = { name: "build", command: "node test/shem-build.mjs && npm 
 export const TEST = [
   { name: "unit", command: "vitest run --project unit", planted: "test/unit/planted.test.ts" },
   { name: "integration", command: "vitest run --project integration", planted: "test/integration/planted.test.ts" },
-  { name: "web", command: "vitest run --project web", planted: "test/system/web/planted.walk.ts" },
+  { name: "web", browser: "chromium", command: "vitest run --project web", planted: "test/system/web/planted.walk.ts" },
   { name: "tui", command: "node test/system/tui/run.mjs", planted: "--only planted.frames.ts" },
-  { name: "parity", command: "vitest run --project parity", planted: "test/system/planted-parity.test.ts" },
+  { name: "parity", browser: "chromium", command: "vitest run --project parity", planted: "test/system/planted-parity.test.ts" },
   { name: "acceptance", command: "vitest run --project acceptance", planted: "test/acceptance/planted.test.ts" }
 ]
 
@@ -29,9 +32,9 @@ export const TEST = [
  *  test/golem/run.mjs: not a tier, as it is expected to fail until tickets 106 and 109; decision 1021.) */
 export const PROPERTIES = [
   { name: "unit (full budgets)", command: "SHEM_CONSOLE_FULL=1 vitest run --project unit", planted: "test/unit/planted.test.ts", extends: "unit" },
-  { name: "web timing", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "timing" },
-  { name: "web on Firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
-  { name: "web on WebKit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
+  { name: "web timing", browser: "chromium", command: "SHEM_CONSOLE_FULL=1 vitest run --project web timing --silent=false", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "timing" },
+  { name: "web on Firefox", browser: "firefox", command: "SHEM_CONSOLE_BROWSER=firefox vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
+  { name: "web on WebKit", browser: "webkit", command: "SHEM_CONSOLE_BROWSER=webkit vitest run --project web", planted: "test/system/web/planted.walk.ts", extends: "web" },
   { name: "tui timing", command: "node test/system/tui/run.mjs --timing", planted: "--only planted.frames.ts", extends: "tui" },
   // (ticket 200: the integration tier's full cases, the cost notice on a Miniflare through shem-cloudflare's harness;
   //  ticket 197: the capability map against each provider's own throwaway server, capabilities-providers.test.ts)
@@ -41,7 +44,7 @@ export const PROPERTIES = [
   { name: "golem actor detail", command: "node test/golem/detail.mjs", planted: "test/golem/planted.test.ts", extends: "golem" },
   // (ticket 221: the Events screen's polling fallback on a throwaway Cluster server of shem-cluster's harness,
   //  test/fixture/cluster.ts; the events walk only)
-  { name: "web on Cluster", command: "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "events.walk" }
+  { name: "web on Cluster", browser: "chromium", command: "SHEM_CONSOLE_CLUSTER=1 vitest run --project web events.walk", planted: "test/system/web/planted.walk.ts", extends: "web", filter: "events.walk" }
 ]
 
 /** `--tiers <names>` (ticket 510, decision 1264): the tiers of `all` that `spec` names, a comma-separated list of

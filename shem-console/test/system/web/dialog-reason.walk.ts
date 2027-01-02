@@ -14,7 +14,7 @@ import { linkOf } from "../../../src/core/routes.ts"
 import { actorScreen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Route, startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, prod: WebConsole, stub: Stub, stubbed: WebConsole, harness: Stub, agents: WebConsole
 const SUPPORT = "s-1"
@@ -41,10 +41,10 @@ beforeAll(async () => {
   agents = await startWebConsole(servers.dev, {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "stub", url: harness.url, types: ["counter", "cart", "support"], provider: "sqlite" }]) }
   })
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await agents?.stop(); await harness?.close(); await stubbed?.stop(); await stub?.close(); await prod?.stop(); await servers?.stop()
-}, 60_000)
+}, scaled(60_000))
 
 const on = (web: WebConsole): Servers => ({ dev: servers.dev, web, stop: async () => {} })
 const dialog = (p: Page) => p.locator("dialog.dlg[open]")
@@ -128,9 +128,9 @@ describe("the write dialog's Reason and first focus (ticket 517)", () => {
     const named = await startWalk({ servers: on(agents) })
     try {
       await named.page.goto(`${agents.origin}${linkOf({ connection: "stub", screen: actorScreen("support", SUPPORT, "agent") })}`)
-      await named.page.locator("main [data-entry]").first().waitFor({ timeout: 20_000 })
+      await named.page.locator("main [data-entry]").first().waitFor({ timeout: scaled(20_000) })
       await named.press("x")
-      await named.page.getByRole("dialog", { name: copy.tabs207.dialog.title("support", SUPPORT) }).waitFor({ timeout: 10_000 })
+      await named.page.getByRole("dialog", { name: copy.tabs207.dialog.title("support", SUPPORT) }).waitFor({ timeout: scaled(10_000) })
       await settle(named)
       // (it cannot be undone: Enter on open must not run it, so the first focus is not its Run; read before `check`
       //  puts the focus on Reason to type into it)
@@ -140,5 +140,5 @@ describe("the write dialog's Reason and first focus (ticket 517)", () => {
       await named.press("Escape")
     } finally { await named.close() }
     assert.deepStrictEqual(failed, [], failed.join("\n"))
-  }, 240_000)
+  }, scaled(240_000))
 })

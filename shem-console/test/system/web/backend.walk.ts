@@ -7,7 +7,7 @@
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, BrowserContext, Page } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
-import { launch } from "./walk.ts"
+import { launch, scaled } from "./walk.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 
@@ -22,11 +22,11 @@ beforeAll(async () => {
   browser = await launch()
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   context.on("request", (r) => { requested.push(`${r.method()} ${r.url()} ${JSON.stringify(r.headers())}`) })
-}, 180_000)
-afterAll(async () => { await browser?.close(); await web?.stop(); await local?.stop(); await b?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await browser?.close(); await web?.stop(); await local?.stop(); await b?.stop() }, scaled(60_000))
 
 const rows = (page: Page, n: number) =>
-  page.waitForFunction((want) => document.querySelector('[role="grid"][aria-label="Actors"]')?.getAttribute("aria-rowcount") === want, String(n), { timeout: 20_000 })
+  page.waitForFunction((want) => document.querySelector('[role="grid"][aria-label="Actors"]')?.getAttribute("aria-rowcount") === want, String(n), { timeout: scaled(20_000) })
 const keysOf = (dev: Dev, type: string) => (JSON.parse(dev.shem(["actors", type, "--json"])) as { actors: ReadonlyArray<{ key: string }> }).actors.map((x) => x.key)
 
 describe("shem console --web: the backend from the browser", () => {

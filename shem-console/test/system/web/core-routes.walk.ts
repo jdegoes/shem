@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser, Page } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, scaled } from "./walk.ts"
 import type { Running } from "../../../src/web/server.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
 import { startHarness } from "../../harness/server.ts"
@@ -19,8 +19,8 @@ beforeAll(async () => {
   web = await startHarness({ url: dev.url, types: ["counter", "cart"], headers: dev.headers, port: 0 })
   browser = await launch()
   page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
-}, 120_000)
-afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await browser?.close(); await web?.close(); await dev?.stop() }, scaled(30_000))
 
 describe("deep links on the web", () => {
   for (const link of LINKS)

@@ -12,7 +12,7 @@
 // (plus two), and the updates within one a batch.
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Browser } from "playwright"
-import { launch } from "./walk.ts"
+import { launch, scaled } from "./walk.ts"
 import { type Firehose, median, startFirehose } from "../../fixture/firehose.ts"
 import { type Running, start } from "../../../src/web/server.ts"
 import { BATCH_MS } from "../../../src/core/event-tail.ts"
@@ -87,8 +87,8 @@ beforeAll(async () => {
   hose = await startFirehose(1000)
   web = await start({ url: hose.url, types: ["counter", "cart"], headers: {}, port: 0 })
   browser = await launch("chromium") // (the budget is Chromium's frames: decisions 922 and 936)
-}, 60_000)
-afterAll(async () => { await browser?.close(); await web?.close(); await hose?.close() }, 30_000)
+}, scaled(60_000))
+afterAll(async () => { await browser?.close(); await web?.close(); await hose?.close() }, scaled(30_000))
 
 describe("timing: the web tail at 1 000 events a second", () => {
   it(`the median of ${RUNS} runs' p95 frame is under ${BUDGET_MS} ms`, async () => {
@@ -106,7 +106,7 @@ describe("timing: the web tail at 1 000 events a second", () => {
     for (let run = 0; run < RUNS; run++) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
       await page.goto(web.url.replace("/?secret=", "/events?secret="))
-      await page.getByRole("grid", { name: "Events" }).waitFor({ timeout: 15_000 })
+      await page.getByRole("grid", { name: "Events" }).waitFor({ timeout: scaled(15_000) })
       await page.waitForTimeout(1000)
       // (the wires taken in: the grid's data-received, as its rows stop at the Events screen's cap, ticket 221)
       const before = Number(await page.getByRole("grid", { name: "Events" }).getAttribute("data-received")), sentBefore = hose.sent(), t0 = Date.now()
@@ -154,5 +154,5 @@ describe("timing: the web tail at 1 000 events a second", () => {
     for (const [i, u] of updateRates.entries()) assert.isAtMost(u, (1000 / BATCH_MS) * 1.1, `run ${i + 1}: model updates a second, beside ${frameRates[i]!.toFixed(1)} frames drawn`)
     assert.isBelow(median(works), BUDGET_MS, "the page's own work in a frame")
     assert.isBelow(median(busyPerFrame), BUDGET_MS, "the main thread's time a frame")
-  }, 120_000)
+  }, scaled(120_000))
 })

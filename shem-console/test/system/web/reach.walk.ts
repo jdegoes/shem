@@ -8,14 +8,14 @@ import { Screen } from "../../../src/core/console.ts"
 import { NAMES } from "../../harness/logics.ts"
 import { startHarness } from "../../harness/server.ts"
 import type { Running } from "../../../src/web/server.ts"
-import { launch, type Servers, startServers, startWalk } from "./walk.ts"
+import { launch, scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers, harness: Running
 beforeAll(async () => {
   servers = await startServers()
   harness = await startHarness({ url: servers.dev.url, types: servers.dev.types, headers: servers.dev.headers, port: 0 })
-}, 120_000)
-afterAll(async () => { await harness?.close(); await servers?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await harness?.close(); await servers?.stop() }, scaled(30_000))
 
 /** How a walk sees that each screen is shown. */
 const DETECT: Record<Screen["_tag"], (page: Page) => Promise<boolean>> = {
@@ -48,7 +48,7 @@ describe("reach: every screen by a key", () => {
       }
     } finally { await walk.close() }
     assert.deepStrictEqual([...reached].sort(), Object.keys(Screen.cases).sort())
-  }, 120_000)
+  }, scaled(120_000))
 
   it("every Logic of the harness app, from its picker", async () => {
     const browser = await launch()
@@ -65,5 +65,5 @@ describe("reach: every screen by a key", () => {
       }
       assert.deepStrictEqual(reached, [...NAMES])
     } finally { await browser.close() }
-  }, 120_000)
+  }, scaled(120_000))
 })

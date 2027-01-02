@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process"
 import { appendFileSync } from "node:fs"
 import { describe, it } from "vitest"
+import { scaled } from "./web/bounds.ts"
 
 const TIER = "parity"
 describe.runIf(process.env.SHEM_CONSOLE_PLANT === TIER || process.env.SHEM_CONSOLE_PLANT_HANG === TIER)(`the ${TIER} tier's planted failure`, () => {
@@ -15,5 +16,5 @@ describe.runIf(process.env.SHEM_CONSOLE_PLANT === TIER || process.env.SHEM_CONSO
       await new Promise(() => {})
     }
     throw new Error(`the ${TIER} tier's planted failure`)
-  }, 600_000)
+  }, scaled(600_000))
 })

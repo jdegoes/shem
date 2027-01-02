@@ -6,7 +6,7 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { copy } from "../../../src/core/copy.ts"
 import { type Route, startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
-import { type Servers, startServers, startWalk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers
 const stubs: Array<Stub> = [], webs: Array<WebConsole> = []
@@ -25,12 +25,12 @@ beforeAll(async () => {
     webs.push(web)
     behind[status] = web
   }
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   for (const w of webs) await w.stop()
   for (const s of stubs) await s.close()
   await servers?.stop()
-}, 60_000)
+}, scaled(60_000))
 
 describe("an events stream answered 5xx (ticket 574)", () => {
   for (const status of [502, 503]) {
@@ -48,6 +48,6 @@ describe("an events stream answered 5xx (ticket 574)", () => {
         // (the list's reads may answer before the stream's 5xx does: connected first is right; it must not stay so)
         assert.isTrue(seen.at(-1)!.startsWith(copy.connection.reconnecting), `the chip read ${JSON.stringify(seen)}`)
       } finally { await w.close() }
-    }, 60_000)
+    }, scaled(60_000))
   }
 })

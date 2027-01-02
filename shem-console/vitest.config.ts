@@ -15,8 +15,12 @@
 // No pooled connections (ticket 508): every project that talks to a server runs test/fixture/no-keep-alive.ts first,
 // so each fetch in its process closes its connection after the answer, and none can go stale while a test blocks
 // its event loop (the sync `dev.shem`). Unit starts no server and fetches nothing that could.
+//
+// The browser tiers' timeouts (web, parity) are scaled by the runner's factor (ticket 591, test/system/web/bounds.ts):
+// 1 locally, calibrated on CI.
 import { availableParallelism } from "node:os"
 import { defineConfig } from "vitest/config"
+import { scaled } from "./test/system/web/bounds.ts"
 
 const full = process.env.SHEM_CONSOLE_FULL === "1"
 const workers = (n: number) =>
@@ -36,12 +40,12 @@ export default defineConfig({
           name: "web",
           include: ["test/system/web/**/*.walk.ts"],
           exclude: full ? [] : ["test/system/web/**/*-timing.walk.ts"],
-          testTimeout: 180_000, hookTimeout: 120_000, setupFiles, globalSetup,
+          testTimeout: scaled(180_000), hookTimeout: scaled(120_000), setupFiles, globalSetup,
           ...(full ? { fileParallelism: false } : { maxWorkers: workers(6) })
         }
       },
       // parity between the hosts (ticket 334): the web in Playwright, the terminal on Bun (test/system/parity-tui.ts)
-      { test: { name: "parity", include: ["test/system/parity.test.ts", "test/system/planted-parity.test.ts"], testTimeout: 180_000, hookTimeout: 180_000, fileParallelism: false, setupFiles } },
+      { test: { name: "parity", include: ["test/system/parity.test.ts", "test/system/planted-parity.test.ts"], testTimeout: scaled(180_000), hookTimeout: scaled(180_000), fileParallelism: false, setupFiles } },
       // Overview on a real Golem server past 10 000 agents (ticket 198): only under code/shem-golem's harness, which
       // npm run golem starts (test/golem/run.mjs; decision 1021)
       { test: { name: "golem", include: ["test/golem/**/*.test.ts"], testTimeout: 3_600_000, hookTimeout: 180_000, fileParallelism: false, setupFiles } },

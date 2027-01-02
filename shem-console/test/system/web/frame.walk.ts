@@ -8,11 +8,11 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import type { Locator } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
-import { boxesOf, overflowOf, overlapsOf, pastOf, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { boxesOf, overflowOf, overlapsOf, pastOf, scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers
-beforeAll(async () => { servers = await startServers() }, 120_000)
-afterAll(async () => { await servers?.stop() }, 30_000)
+beforeAll(async () => { servers = await startServers() }, scaled(120_000))
+afterAll(async () => { await servers?.stop() }, scaled(30_000))
 
 const F = copy.web.frame
 const settle = (walk: Walk) => walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 150))))
@@ -59,7 +59,7 @@ describe("the frame, keyboard only", () => {
         assert.strictEqual(await entry.getByRole("link").count(), 0)
       }
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("the detail's links: its tab is in the address, the breadcrumb leads to its type, and back keeps both views", async () => {
     const walk = await startWalk({ servers })
@@ -100,7 +100,7 @@ describe("the frame, keyboard only", () => {
       assert.strictEqual(path(walk), "/?connection=local")
       assert.strictEqual(await cursor(walk), kept, "the list's cursor never moved")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   for (const width of [1024, 800]) it(`at ${width}px the header folds behind ⋯ and the agent panel overlays the content`, async () => {
     const walk = await startWalk({ servers })
@@ -130,7 +130,7 @@ describe("the frame, keyboard only", () => {
       await walk.page.setViewportSize({ width: 1280, height: 800 })
       await walk.page.locator(".frame:not(.narrow)").waitFor()
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("the top bar: the live indicator with its word, the user menu, Ctrl-\\ and the status bar", async () => {
     const walk = await startWalk({ servers })
@@ -153,14 +153,14 @@ describe("the frame, keyboard only", () => {
       await walk.press("Control+\\")
       assert.strictEqual(await sidebar(walk).count(), 1)
       // (a quiet application's events stream is answered, and so on, before any event arrives)
-      await walk.page.waitForFunction(() => document.querySelector("footer")?.textContent?.includes("events on") === true, null, { timeout: 5_000 })
+      await walk.page.waitForFunction(() => document.querySelector("footer")?.textContent?.includes("events on") === true, null, { timeout: scaled(5_000) })
       const bar = await walk.page.locator("footer").textContent()
       assert.include(bar, "local · events on")
       assert.include(bar, "journal not served")
       assert.include(bar, "updated")
       assert.notInclude(bar, copy.frame.jobs.none, "no job service: no chip, and no claim of none")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   // (the two-pane breakpoint is 140 columns of 8px: 1 120px; at 760 and just below it the detail replaces the list)
   const BREAK = SPLIT_COLUMNS * 8
@@ -221,5 +221,5 @@ describe("the frame, keyboard only", () => {
       assert.strictEqual(path(walk), "/?connection=local")
       assert.strictEqual(await cursor(walk), kept)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

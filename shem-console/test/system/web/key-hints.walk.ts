@@ -10,14 +10,14 @@ import { Screen } from "../../../src/core/console.ts"
 import { actorScreen } from "../../../src/core/screen.ts"
 import { copy } from "../../../src/core/copy.ts"
 import { linkOf, pathOf } from "../../../src/core/routes.ts"
-import { type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, walk: Walk
 beforeAll(async () => {
   servers = await startServers({ gated: true, seed: { counters: 0, carts: 0 } })
   walk = await startWalk({ servers })
-}, 120_000)
-afterAll(async () => { await walk?.close(); await servers?.stop() }, 30_000)
+}, scaled(120_000))
+afterAll(async () => { await walk?.close(); await servers?.stop() }, scaled(30_000))
 
 const keysOf = (table: ReadonlyArray<readonly [string, string]>) => table.map(([k]) => k)
 
@@ -64,5 +64,5 @@ describe("the web footer offers only what can happen", () => {
       // (a link keeps the tab a path drops)
       await walk.page.goto(`${servers.web.origin}${name in TABS ? linkOf({ connection: "local", screen }) : `${pathOf(screen)}?connection=local`}`)
       assert.deepStrictEqual(await hintsOf(walk), keys)
-    }, 60_000)
+    }, scaled(60_000))
 })

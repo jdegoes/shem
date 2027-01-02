@@ -6,14 +6,14 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { type Servers, startWalk } from "./walk.ts"
+import { scaled, type Servers, startWalk } from "./walk.ts"
 
 let shop: Dev, web: WebConsole
 beforeAll(async () => {
   shop = await startDev({ seed: "shop" })
   web = await startWebConsole(shop)
-}, 240_000)
-afterAll(async () => { await web?.stop(); await shop?.stop() }, 60_000)
+}, scaled(240_000))
+afterAll(async () => { await web?.stop(); await shop?.stop() }, scaled(60_000))
 
 const servers = (): Servers => ({ dev: shop, web, stop: async () => {} })
 const GRID = 'main section:not([hidden]) [role="grid"]'
@@ -29,8 +29,8 @@ describe("the Actors list's sidebar counts follow its stream over the shop seed 
       await walk.page.setViewportSize({ width: 1440, height: 900 })
       await walk.page.goto(`${web.origin}/`)
       // (read once the list holds every actor and the sidebar's counts are read: until then they are "…")
-      await walk.page.waitForFunction(([sel, n]) => document.querySelector(sel!)?.getAttribute("aria-rowcount") === n, [GRID, String(total())], { timeout: 30_000 })
-      await walk.page.waitForFunction(() => /^\d+$/.test(document.querySelector('aside.sidebar [data-entry="type:order"] .count')?.textContent ?? ""), undefined, { timeout: 30_000 })
+      await walk.page.waitForFunction(([sel, n]) => document.querySelector(sel!)?.getAttribute("aria-rowcount") === n, [GRID, String(total())], { timeout: scaled(30_000) })
+      await walk.page.waitForFunction(() => /^\d+$/.test(document.querySelector('aside.sidebar [data-entry="type:order"] .count')?.textContent ?? ""), undefined, { timeout: scaled(30_000) })
       // (the list's arrivals follow the stream once it is open: let it connect before the create)
       await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 1_000))))
       const count = () => walk.page.locator('aside.sidebar [data-entry="type:order"] .count').textContent()
@@ -46,7 +46,7 @@ describe("the Actors list's sidebar counts follow its stream over the shop seed 
       assert.isNotNull(counted, `the sidebar's order count is ${await count()} ${BUDGET_MS} ms after the create, not ${before + 1} (the list's banner showed at ${waiting} ms)`)
       // `n` shows the new row in the list
       await walk.press("n")
-      await walk.page.waitForFunction(([sel, k]) => [...document.querySelectorAll(`${sel} tbody tr`)].some((r) => r.getAttribute("data-row")?.endsWith(k!) === true), [GRID, key], { timeout: 5_000 })
+      await walk.page.waitForFunction(([sel, k]) => [...document.querySelectorAll(`${sel} tbody tr`)].some((r) => r.getAttribute("data-row")?.endsWith(k!) === true), [GRID, key], { timeout: scaled(5_000) })
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

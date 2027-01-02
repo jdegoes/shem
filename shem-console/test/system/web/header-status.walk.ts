@@ -16,7 +16,7 @@ import { linkOf } from "../../../src/core/routes.ts"
 import { Screen } from "../../../src/core/screen.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
-import { overflowOf, type Servers, startServers, startWalk } from "./walk.ts"
+import { overflowOf, scaled, type Servers, startServers, startWalk } from "./walk.ts"
 
 const EVENTS = "^/\\?events(&.*)?$"
 const LOSSES = ["garbled", "cut"] as const
@@ -34,8 +34,8 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify(LOSSES.map((loss) => ({ name: loss, url: stubs[loss]!.url, types: ["counter", "cart"], provider: "sqlite" }))) }
   })
   played = { dev: servers.dev, web, stop: async () => { await web.stop() } }
-}, 180_000)
-afterAll(async () => { await web?.stop(); for (const s of Object.values(stubs)) await s?.close(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await web?.stop(); for (const s of Object.values(stubs)) await s?.close(); await servers?.stop() }, scaled(60_000))
 
 const C = copy.connection
 /** Each chip: the loss that shows it, the text it starts with, and its word. */
@@ -67,8 +67,8 @@ describe("the header with a long connection status", () => {
     try {
       await walk.page.setViewportSize({ width, height: 800 })
       await walk.page.goto(`${web.origin}${linkOf({ connection: chip.loss, screen: Screen.Actors({}) })}`)
-      await walk.page.locator(".frame.narrow").waitFor({ timeout: 20_000 })
-      const handle = await walk.page.waitForFunction(measure, chip.starts, { timeout: 60_000 })
+      await walk.page.locator(".frame.narrow").waitFor({ timeout: scaled(20_000) })
+      const handle = await walk.page.waitForFunction(measure, chip.starts, { timeout: scaled(60_000) })
         .catch(async (e) => {
           const seen = stubs[chip.loss]!.requests.map((r) => `${r.route} ${r.method} ${r.path}${r.probe ? " (probe)" : ""}`)
           throw new Error(`${String(e)}; the chip read: ${await walk.page.locator("header .connection").textContent()}; the stub saw: ${seen.join(", ")}`)
@@ -95,5 +95,5 @@ describe("the header with a long connection status", () => {
       assert.isAtMost(over.scrollWidth, width, `the page's width at ${width}px; the furthest right: ${over.widest}`)
       assert.strictEqual(over.widest, "none past the viewport")
     } finally { await walk.close() }
-  }, 120_000)
+  }, scaled(120_000))
 })

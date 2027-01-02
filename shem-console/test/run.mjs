@@ -8,6 +8,8 @@
 // --tiers <names>: only the named tiers, a comma-separated list (ticket 510); with --changed, those of them it reaches.
 // --changed <base>: only the tiers and test files the branch's own change reaches, from its merge base with <base>
 // (tickets 437 and 471, test/changed.mjs), chosen again once the lock is held if the tree moved (decision 1240).
+// The browser tiers' factor (ticket 591, test/calibrate.mjs): once the lock is held, before the build, one line per
+// browser the run's tiers walk in, its factor and why; each browser tier runs with its `$SHEM_CONSOLE_FACTOR`.
 // $SHEM_CONSOLE_LOCK_DIR: the folder whose lock to take (default: one for the whole machine, test/lock-dir.mjs, so
 // runs from every worktree queue; ticket 446), so a test's runs lock apart.
 import { spawn, spawnSync } from "node:child_process"
@@ -17,6 +19,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { acquire, holder } from "../../shem/test/lock.mjs"
+import { calibrate, envOf } from "./calibrate.mjs"
 import { changedSince, choose, chooseUnderLock, describeChoice, relatedInputs } from "./changed.mjs"
 import { lockDir as lockDirOf } from "./lock-dir.mjs"
 import { dequeue, enqueue, headOf } from "./lock-queue.mjs"
@@ -130,9 +133,24 @@ const stop = (signal) => {
 process.on("SIGINT", () => stop("SIGINT"))
 process.on("SIGTERM", () => stop("SIGTERM"))
 
+// (ticket 591: each browser's factor, calibrated once a run, before the build, and said; a benchmark that fails stops
+//  the run, as a tier would)
+const factors = new Map()
+const calibrateFor = async (tiers) => {
+  for (const browser of new Set(tiers.map((t) => t.browser).filter((b) => b !== undefined))) {
+    if (factors.has(browser)) continue
+    try {
+      const { factor, line } = await calibrate(browser)
+      factors.set(browser, factor)
+      say(line)
+    } catch (e) { say(`the ${browser} benchmark failed: ${e.message}`); release(); process.exit(1) }
+  }
+}
+
 const run = (tier, command) => new Promise((done) => {
   const started = Date.now()
-  const child = spawn("/bin/sh", ["-c", command], { cwd: PACKAGE, stdio: "inherit", env: { ...process.env, PATH: `${join(PACKAGE, "node_modules", ".bin")}:${process.env.PATH}` } })
+  const factor = tier.browser === undefined ? {} : envOf(factors.get(tier.browser) ?? 1)
+  const child = spawn("/bin/sh", ["-c", command], { cwd: PACKAGE, stdio: "inherit", env: { ...process.env, ...factor, PATH: `${join(PACKAGE, "node_modules", ".bin")}:${process.env.PATH}` } })
   running = { name: tier.name, child }
   say(`${tier.name}: started (pid ${child.pid})`)
   child.on("exit", (code, signal) => {
@@ -152,6 +170,7 @@ if (repeatAt >= 0) {
   const logsAt = process.argv.indexOf("--logs")
   const logs = logsAt >= 0 ? resolve(process.argv[logsAt + 1]) : mkdtempSync(join(tmpdir(), "shem-console-repeat-"))
   mkdirSync(logs, { recursive: true })
+  await calibrateFor([tier])
   const built = await run(BUILD, BUILD.command)
   if (stopping) await new Promise(() => {})
   if (built.code !== 0) { say(`the build failed (${built.code})`); release(); process.exit(1) }
@@ -171,6 +190,7 @@ if (repeatAt >= 0) {
 
 // (with --changed, the tiers chosen, each on its files; planted, each chosen tier on its planted file)
 const tiers = choice === undefined ? all : choice.run.map((r) => ({ ...all.find((t) => t.name === r.name), chosen: r.command }))
+await calibrateFor(tiers)
 for (const tier of [...(planted ? [] : [BUILD]), ...tiers]) {
   const { code, seconds } = await run(tier, planted && tier.planted !== undefined ? `${tier.command} ${tier.planted}` : tier.chosen ?? tier.command)
   // (stopped by a signal: the handler releases the lock and exits, once the tier's processes are gone)

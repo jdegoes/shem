@@ -8,14 +8,14 @@ import { copy } from "../../../src/core/copy.ts"
 import { SPLIT_COLUMNS } from "../../../src/core/frame.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { type Servers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startWalk, type Walk } from "./walk.ts"
 
 let shop: Dev, web: WebConsole
 beforeAll(async () => {
   shop = await startDev({ seed: "shop" })
   web = await startWebConsole(shop)
-}, 240_000)
-afterAll(async () => { await web?.stop(); await shop?.stop() }, 60_000)
+}, scaled(240_000))
+afterAll(async () => { await web?.stop(); await shop?.stop() }, scaled(60_000))
 
 const servers = (): Servers => ({ dev: shop, web, stop: async () => {} })
 const settle = (walk: Walk, ms = 300) => walk.page.evaluate((ms) => new Promise((go) => requestAnimationFrame(() => setTimeout(go, ms))), ms)
@@ -69,7 +69,7 @@ describe("every header a table draws shows its whole text (ticket 439)", () => {
       await walk.page.waitForFunction(([sel, id, key]) => {
         const text = document.querySelector(`${sel} [role="grid"] tbody`)?.textContent ?? ""
         return text.includes(id!) || text.includes(key!)
-      }, [EVENTS, id, key], { timeout: 10_000 }).catch(async (e) => {
+      }, [EVENTS, id, key], { timeout: scaled(10_000) }).catch(async (e) => {
         throw new Error(`${e.message}; the tail: ${await walk.page.locator(EVENTS).textContent()}`)
       })
       await settle(walk)
@@ -82,7 +82,7 @@ describe("every header a table draws shows its whole text (ticket 439)", () => {
       if (gone.length === 0) assert.isNull(note, `Events at ${width}px`)
       else assert.strictEqual(note, copy.list.hiddenColumns(gone), `Events at ${width}px: ${shown.join(", ")}`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   for (const width of WIDTHS) it(`the Actors list at ${width}x900, alone and beside the detail: no header cut, and a column dropped is named`, async () => {
     const walk = await startWalk({ servers: servers() })
@@ -111,5 +111,5 @@ describe("every header a table draws shows its whole text (ticket 439)", () => {
       assert.isAbove(beside.heads.length, 0, `beside the detail at ${width}px: the list is shown`)
       assert.deepStrictEqual(cutOf(beside.heads), [], `beside the detail at ${width}px: ${JSON.stringify(beside.heads)}`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

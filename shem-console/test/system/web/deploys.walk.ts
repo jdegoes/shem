@@ -8,7 +8,7 @@ import { copy } from "../../../src/core/copy.ts"
 import { consoleKeys } from "../../../src/core/keys.ts"
 import { startWebConsole } from "../../fixture/console.ts"
 import { type Dev, startDev } from "../../fixture/shem-dev.ts"
-import { quiet, type Servers, startWalk, step, STEP_MS, type Walk } from "./walk.ts"
+import { PLANTED_STEP_MS, quiet, scaled, type Servers, startWalk, step, STEP_MS, type Walk } from "./walk.ts"
 
 let main: Dev, servers: Servers
 beforeAll(async () => {
@@ -17,11 +17,11 @@ beforeAll(async () => {
     env: { SHEM_CONSOLE_CONNECTIONS: JSON.stringify([{ name: "sqlite", url: main.url, types: main.types, production: false, headers: main.headers, provider: "sqlite" }]) }
   })
   servers = { dev: main, web, stop: async () => { await web.stop() } }
-}, 180_000)
+}, scaled(180_000))
 afterAll(async () => {
   await servers?.stop()
   await main?.stop()
-}, 60_000)
+}, scaled(60_000))
 
 const D = copy.deploys
 const region = (walk: Walk) => walk.page.locator("section.deploys")
@@ -75,7 +75,7 @@ describe("Deploys, keyboard only, on SQLite", () => {
     } finally {
       await walk.close()
     }
-  }, 120_000)
+  }, scaled(120_000))
 
   it("planted: a wait that never returns fails at its step, named, with the page's state, inside its bound (#548)", async () => {
     const walk = await startWalk({ servers })
@@ -85,13 +85,16 @@ describe("Deploys, keyboard only, on SQLite", () => {
       // (a region the page never finishes: quiet waits on it for ever, as the hang's wait may have)
       await walk.page.evaluate(() => { const d = document.createElement("div"); d.setAttribute("aria-busy", "true"); d.setAttribute("aria-label", "planted"); document.body.append(d) })
       const at = Date.now()
-      const failed = await step("the planted step", () => quiet(walk.page, "section", 2_000), walk.page, 0).then(() => null, (e: Error) => e.message)
-      assert.isAtMost(Date.now() - at, 10_000, "failed at its bound, not the test's")
-      assert.match(failed ?? "", /^the planted step: quiet \(section\): still waiting after 2 s; page http:\/\/[^ ]+: busy regions \[planted\]/)
+      const failed = await step("the planted step", () => quiet(walk.page, "section", PLANTED_STEP_MS), walk.page, 0).then(() => null, (e: Error) => e.message)
+      assert.isAtMost(Date.now() - at, scaled(10_000), "failed at its bound, not the test's")
+      const secs = String(PLANTED_STEP_MS / 1000).replace(".", "\\.")
+      assert.match(failed ?? "", new RegExp(`^the planted step: quiet \\(section\\): still waiting after ${secs} s; page http://[^ ]+: busy regions \\[planted\\]`))
     } finally {
       await walk.close()
     }
-  }, 60_000)
+    // (ticket 591: the limit covers the walk's launch (LAUNCH_MS), the steps before the planted one (the goto's
+    //  STEP_MS and quiet's WAIT_MS) and the planted step's own bound, 122 s; it was 60 s)
+  }, scaled(180_000))
 
   it.todo("a version's detail over a served deployment list: lands with #429")
   // (ticket 475: Shem names no provider until #253, so a plain `shem dev` reads as "not known" and its detail's

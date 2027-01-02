@@ -7,14 +7,14 @@ import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { APP, type Dev, orderKey, SHOP, startDev } from "../../fixture/shem-dev.ts"
-import { type Servers, startWalk, type Walk } from "./walk.ts"
+import { scaled, type Servers, startWalk, type Walk } from "./walk.ts"
 
 let shop: Dev, web: WebConsole, wrong: WebConsole
 beforeAll(async () => {
   shop = await startDev({ seed: "shop" })
   ;[web, wrong] = await Promise.all([startWebConsole(shop), startWebConsole({ ...shop, app: APP })])
-}, 240_000)
-afterAll(async () => { await web?.stop(); await wrong?.stop(); await shop?.stop() }, 60_000)
+}, scaled(240_000))
+afterAll(async () => { await web?.stop(); await wrong?.stop(); await shop?.stop() }, scaled(60_000))
 
 const serversOf = (console: WebConsole): Servers => ({ dev: shop, web: console, stop: async () => {} })
 /** Each shop type's count, as `shem actors` gives it. */
@@ -28,11 +28,11 @@ const shopProblems = async (walk: Walk, want: Readonly<Record<string, number>>):
   const sidebar = walk.page.locator("aside.sidebar")
   await sidebar.waitFor()
   // (the counts read once the list has loaded: until then they are "…")
-  await walk.page.waitForFunction(() => document.querySelector('[role="grid"]') !== null || document.querySelector(".placeholder") !== null, undefined, { timeout: 30_000 })
+  await walk.page.waitForFunction(() => document.querySelector('[role="grid"]') !== null || document.querySelector(".placeholder") !== null, undefined, { timeout: scaled(30_000) })
   for (const [type, n] of Object.entries(want)) {
     const entry = sidebar.locator(`[data-entry="type:${type}"]`)
     if (await entry.count() === 0) { out.push(`no sidebar entry for ${type}`); continue }
-    const ok = await walk.page.waitForFunction(([sel, w]) => document.querySelector(sel!)?.querySelector(".count")?.textContent === w, [`[data-entry="type:${type}"]`, String(n)], { timeout: 15_000 }).then(() => true, () => false)
+    const ok = await walk.page.waitForFunction(([sel, w]) => document.querySelector(sel!)?.querySelector(".count")?.textContent === w, [`[data-entry="type:${type}"]`, String(n)], { timeout: scaled(15_000) }).then(() => true, () => false)
     if (!ok) out.push(`${type}: the sidebar's count is ${await entry.locator(".count").textContent()}, not ${n}`)
   }
   await walk.page.goto(`${walk.page.url().split("/").slice(0, 3).join("/")}/actors/order`)
@@ -41,7 +41,7 @@ const shopProblems = async (walk: Walk, want: Readonly<Record<string, number>>):
   const rows = await walk.page.waitForFunction(([sel, w]) => {
     const n = document.querySelector(sel!)?.getAttribute("aria-rowcount")
     return n === w ? n : false
-  }, [GRID, String(want.order)], { timeout: 15_000 }).then((h) => h.jsonValue(), () => walk.page.locator(GRID).first().getAttribute("aria-rowcount").catch(() => null))
+  }, [GRID, String(want.order)], { timeout: scaled(15_000) }).then((h) => h.jsonValue(), () => walk.page.locator(GRID).first().getAttribute("aria-rowcount").catch(() => null))
   if (rows !== String(want.order)) out.push(`the order list holds ${rows} rows, not ${want.order}`)
   else {
     const keys = await walk.page.locator(`${GRID} tbody tr`).evaluateAll((ns) => ns.map((n) => n.getAttribute("data-row")))
@@ -59,7 +59,7 @@ describe("the web console over the shop seed (ticket 414)", () => {
     assert.strictEqual(want.order, SHOP.legacy.length + SHOP.fresh.length)
     const walk = await startWalk({ servers: serversOf(web) })
     try { assert.deepStrictEqual(await shopProblems(walk, want), []) } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 
   it("planted: a console given the test app instead fails the same check", async () => {
     const walk = await startWalk({ servers: serversOf(wrong) })
@@ -67,7 +67,7 @@ describe("the web console over the shop seed (ticket 414)", () => {
       const problems = await shopProblems(walk, counts())
       assert.include(problems.join("\n"), "no sidebar entry for order")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })
 
 describe("the Actors list fills the viewport over the shop seed (ticket 415)", () => {
@@ -101,7 +101,7 @@ describe("the Actors list fills the viewport over the shop seed (ticket 415)", (
       await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
       assert.isTrue((await fitOf(walk)).cursorShown, "the cursor's row, the last, is scrolled into view")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })
 
 describe("the actor detail fits its pane over the shop seed (ticket 424)", () => {
@@ -143,14 +143,14 @@ describe("the actor detail fits its pane over the shop seed (ticket 424)", () =>
       await walk.press("g")
       await walk.press("Enter")
       // (read once the detail has drawn its header and its tabs: the chip comes with the inspect's answer)
-      await walk.page.locator("main .pane .detail-status").waitFor({ timeout: 20_000 })
+      await walk.page.locator("main .pane .detail-status").waitFor({ timeout: scaled(20_000) })
       await walk.page.locator('main .pane [role="tab"]').first().waitFor()
       await walk.page.evaluate(() => new Promise((go) => requestAnimationFrame(() => setTimeout(go, 300))))
       // (from 1120 px the list stands beside the detail: its TYPE cells are there to read)
       if (width >= 1120) assert.isAbove(await walk.page.locator("main.split section.actors:not([hidden]) table.actgrid tbody td.c-type").count(), 0, "the list beside the detail")
       assert.deepStrictEqual(await detailProblems(walk), [], `at ${width}px`)
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })
 
 describe("the Actors list's columns fit its card over the shop seed (ticket 422)", () => {
@@ -201,5 +201,5 @@ describe("the Actors list's columns fit its card over the shop seed (ticket 422)
       assert.deepStrictEqual(after.heads.filter((h) => h.left < after.card.left - 0.5 || h.right > after.card.right + 0.5).map((h) => h.text), [], `at ${width}px, with a state column`)
       assert.isTrue(after.heads.some((h) => h.sorted), "the sort column is still shown")
     } finally { await walk.close() }
-  }, 240_000)
+  }, scaled(240_000))
 })

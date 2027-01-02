@@ -13,7 +13,7 @@ import type { Page } from "playwright"
 import { copy } from "../../../src/core/copy.ts"
 import { startWebConsole, type WebConsole } from "../../fixture/console.ts"
 import { type Route, startStub, type Stub, tableOf } from "../../fixture/capability-stub.ts"
-import { browserName, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
+import { browserName, scaled, type Servers, startServers, startWalk, type Walk } from "./walk.ts"
 
 let servers: Servers, prod: WebConsole, stub: Stub, stubbed: WebConsole
 beforeAll(async () => {
@@ -26,8 +26,8 @@ beforeAll(async () => {
   ]
   stub = await startStub({ ...base, id: "dialog-frame-walk", routes }, servers.dev.url, servers.dev.headers)
   stubbed = await startWebConsole({ url: stub.url, token: servers.dev.token })
-}, 180_000)
-afterAll(async () => { await stubbed?.stop(); await stub?.close(); await prod?.stop(); await servers?.stop() }, 60_000)
+}, scaled(180_000))
+afterAll(async () => { await stubbed?.stop(); await stub?.close(); await prod?.stop(); await servers?.stop() }, scaled(60_000))
 
 /** Shem's answer to a create, as the frame says it: done, or its error (the argument `{}` until #359). */
 const ANSWERED = /^(✓ ok · \{"key":"create:|✗ error: )/
@@ -73,7 +73,7 @@ describe("the dialog frame, keyboard only", () => {
       await w.axe("the dialog frame, an unsupported write")
       await w.press("Escape")
     } finally { await w.close() }
-  }, 180_000)
+  }, scaled(180_000))
 
   it("the walk probes a dialog's controls once, not after every key: 14 Tabs in the create dialog (#549)", async () => {
     // (a fresh load of the address never opens the dialog, so its controls are unreached there; the walk remembers that
@@ -86,7 +86,7 @@ describe("the dialog frame, keyboard only", () => {
       assert.isAtMost(w.probes() - before, 3, "probe pages loaded over 14 Tabs: at most one for each of the dialog's controls")
       await w.press("Escape")
     } finally { await w.close() }
-  }, 180_000)
+  }, scaled(180_000))
 
   it("local: the button confirms; the focus stays in the dialog; y copies the command; Esc closes; Enter sends once", async () => {
     const w = await startWalk({ servers })
@@ -121,7 +121,7 @@ describe("the dialog frame, keyboard only", () => {
       await w.press("Escape")
       await dialog(w.page).waitFor({ state: "detached" })
     } finally { await w.close() }
-  }, 180_000)
+  }, scaled(180_000))
 
   it("production: the type typed confirms; nothing is sent before it matches; the stale note, and R keeps what was typed", async () => {
     // (the page's clock is held at t0 from before it loads, so the view reads at t0: its age is the clock's move alone)
@@ -152,5 +152,5 @@ describe("the dialog frame, keyboard only", () => {
       assert.strictEqual((await posts(w)).length, 1)
       await w.press("Escape")
     } finally { await w.close() }
-  }, 180_000)
+  }, scaled(180_000))
 })
