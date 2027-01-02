@@ -1,0 +1,118 @@
+// Ticket 616's lease-lapse repro, copied into a tree's code/shem-golem/scripts/ (with t616-busy-patch.py applied) and
+// run there against a throwaway server, no load:
+// - control: `fnvia` (a function's worker) calls `fnsleep` for 5 s, its router polling as usual: 200 "ok";
+// - forced: `fnvia` calls `fnsleep` for 30 s, its router at work but not polling for 20 s (`x-shem-test-fn-busy`, a
+//   host call every 250 ms), past the 10 s caller lease: "kept" (200 ok) or "cut" (the worker's run watch saw its
+//   caller fenced and stopped the run, 616's stuck calls' shape), said as the verdict, which differs by tree;
+// - after each, every slot and worker the calls claimed is released: no pool inbox slot (16 pool inboxes, `slots`)
+//   and no worker slot (8 claim agents, `workers`) held, within FREED_BOUND (60 s, as slot-leak and worker-pool's).
+// It goes on looking until 180 s, to say when a held slot was freed, if it was. Exits 1 on any failure.
+import { execFile } from "node:child_process"
+import { need } from "./env.mjs"
+
+const run = process.argv[2] ?? String(Date.now())
+const base = `${need("SHEM_GOLEM_HTTP").replace(/\/+$/, "")}/shem`
+const INBOXES = 16, CLAIM_AGENTS = 8, FREED_BOUND = 60_000, LOOK_UNTIL = 180_000
+let failed = false
+const say = (s) => console.log(`# t616: ${s}`)
+const ok = (name) => console.log(`ok - ${name}`)
+const notOk = (name, why) => { failed = true; console.log(`not ok - ${name}: ${why}`) }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const golem = (args, ms = 60_000) => new Promise((done) => execFile("golem", args, { encoding: "utf8", timeout: ms, maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => done({ ok: !e, out: out ?? "", err: `${err ?? ""}${e?.message ?? ""}` })))
+const invoked = async (agent, method, ...args) => {
+  const r = await golem(["agent", "invoke", "-L", "--format", "json", agent, method, ...args])
+  const line = r.out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+  if (line === undefined) throw new Error(`${agent} ${method}: ${r.err.slice(-300)}`)
+  const v = JSON.parse(line).resultJson
+  return JSON.parse(v?.value?.value ?? v?.value)
+}
+const post = async (path, body, ms, headers = {}) => {
+  const t = Date.now()
+  try {
+    const r = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+    return { status: r.status, text: await r.text(), ms: Date.now() - t }
+  } catch (e) { return { status: 0, text: String(e), ms: Date.now() - t } }
+}
+/** Every pool inbox slot and worker slot held now, each named. */
+const held = async () => {
+  const inbox = (await Promise.all(Array.from({ length: INBOXES }, async (_, n) => Object.entries((await invoked(`ShemInbox("pool-3-${n}")`, "slots")).slots)
+    .filter(([, s]) => s.handle !== undefined).map(([i, s]) => `pool-3-${n} slot ${i}: ${s.handle} gen ${s.gen}`)))).flat()
+  const workers = (await Promise.all(Array.from({ length: CLAIM_AGENTS }, async (_, j) => Object.entries((await invoked(`ShemInbox("wpool-3-${j}")`, "workers")).workers)
+    .filter(([, w]) => w.call !== undefined).map(([i, w]) => `wpool-3-${j} slot ${i}: call ${w.call}${w.closing !== undefined ? " (closing)" : ""}`)))).flat()
+  return [...inbox, ...workers]
+}
+/** Looks until every slot is free or LOOK_UNTIL: when they were freed, and what was held at FREED_BOUND. */
+const released = async (name, from) => {
+  let atBound
+  for (;;) {
+    const now = await held()
+    const since = Date.now() - from
+    if (atBound === undefined && since >= FREED_BOUND) atBound = now
+    if (now.length === 0) {
+      if (atBound !== undefined && atBound.length > 0) notOk(name, `${atBound.length} held ${FREED_BOUND} ms on (all freed by ${since} ms): ${atBound.slice(0, 6).join("; ")}`)
+      else ok(`${name}: every slot and worker free ${since} ms after the call's answer`)
+      return
+    }
+    if (since >= LOOK_UNTIL) { notOk(name, `${now.length} still held ${since} ms on: ${now.slice(0, 8).join("; ")}`); return }
+    await sleep(2_000)
+  }
+}
+
+const before = await held()
+if (before.length > 0) notOk("nothing held before", before.slice(0, 6).join("; "))
+else ok("nothing held before")
+
+// control: its router polls as usual
+{
+  const r = await post("/fn/fnvia", { fn: "sleep", ms: 5_000, run: `t616-${run}-c` }, 120_000)
+  say(`control: ${r.status} after ${r.ms} ms: ${r.text.slice(0, 200)}`)
+  if (r.status === 200 && r.text.includes("ok")) ok("control answered 200 ok")
+  else notOk("control answered 200 ok", `${r.status} ${r.text.slice(0, 200)}`)
+  await released("control released", Date.now())
+}
+// forced: its router at work, not polling, past its lease. The hook is seen, not assumed: while the call runs its
+// slot's `held` is read (its `lastPoll`, and `keptUntil` once fenced, `readerSeen` on 604), so a lastPoll unchanged
+// 12 s or more with the call running shows its router polled nothing past its 10 s lease (agent logs are not in
+// Golem's server log). No such sample: HARNESS, no verdict.
+{
+  const seen = new Set((await held()).map((h) => /(http-[0-9a-f-]+)/.exec(h)?.[1]).filter(Boolean))
+  const t0 = Date.now()
+  let answered
+  const call = post("/fn/fnvia", { fn: "sleep", ms: 30_000, run: `t616-${run}-f` }, 180_000, { "x-shem-test-fn-busy": "20000" }).then((r) => { answered = r; return r })
+  let handle, inbox, firstPoll, longest = 0, fencedAt
+  const samples = []
+  while (answered === undefined) {
+    if (handle === undefined) {
+      for (const h of await held()) {
+        const m = /^(pool-3-\d+) slot \d+: (http-[0-9a-f-]+)/.exec(h)
+        if (m !== null && !seen.has(m[2])) { inbox = m[1]; handle = m[2]; break }
+      }
+    } else {
+      const r = await golem(["agent", "invoke", "-L", "--format", "json", `ShemInbox("${inbox}")`, "held", JSON.stringify(handle)])
+      const line = r.out.split("\n").find((l) => l.includes('"$type":"agent.invoke"'))
+      if (line !== undefined) {
+        const v = JSON.parse(line).resultJson, h0 = JSON.parse(v?.value?.value ?? v?.value), h = typeof h0 === "string" ? JSON.parse(h0) : h0
+        if (h !== null) {
+          const now = Date.now()
+          // (only a real poll counts: a slot not yet polled says 0, and has no watch, so no lease is judged)
+          if (h.lastPoll >= t0) {
+            if (h.lastPoll !== firstPoll) firstPoll = h.lastPoll
+            longest = Math.max(longest, now - h.lastPoll)
+          }
+          if (h.keptUntil !== undefined && fencedAt === undefined) fencedAt = now - t0
+          samples.push(`${now - t0} ms: lastPoll ${h.lastPoll - t0} ms${h.readerSeen !== undefined ? `, readerSeen ${h.readerSeen - t0} ms` : ""}${h.keptUntil !== undefined ? ", fenced" : ""}`)
+        }
+      }
+    }
+    await sleep(1_000)
+  }
+  const r = await call
+  say(`forced: ${r.status} after ${r.ms} ms: ${r.text.slice(0, 400)}`)
+  say(`forced: its slot ${inbox ?? "?"} ${handle ?? "?"}: ${samples.join("; ")}`)
+  if (longest < 12_000) console.log(`# t616: verdict: HARNESS, no verdict: its router was not seen unpolled past its lease (longest ${longest} ms)`)
+  else console.log(`# t616: verdict: ${r.status === 200 && r.text.includes("ok") && fencedAt === undefined ? "kept" : "cut"} (unpolled ${longest} ms seen${fencedAt !== undefined ? `, fenced by ${fencedAt} ms` : ""})`)
+  const from = Date.now()
+  say(`forced: held at its answer: ${(await held()).join("; ") || "none"}`)
+  await released("forced released (slot-leak and pool-workers-held on one call)", from)
+}
+process.exit(failed ? 1 : 0)

@@ -1,0 +1,55 @@
+import sys
+# Ticket 616's lease-lapse repro, a patch that is not landed: a function call's router, traced only, with
+# `x-shem-test-fn-busy: <ms>`, holds its first poll back for <ms>, making a host call of its own (its metadata read)
+# every POLL_MAX meanwhile: a router at work that does not poll, as under load (the shape of 604's LS-8, for the
+# function route, whose run watch in the worker is what fenced 616's calls). Applied the same to 604's base and to 604.
+T = sys.argv[1]
+p = f"{T}/code/shem-golem/src/shem-golem.ts"
+s = open(p).read()
+a = """      yield* Deferred.succeed(read.sent, undefined)
+      return yield* answering({
+        poll: followed,
+"""
+assert s.count(a) == 1, s.count(a)
+b = """      yield* Deferred.succeed(read.sent, undefined)
+      // (ticket 616's repro only, traced: `x-shem-test-fn-busy: <ms>`, the first poll held back <ms>, a host call of its
+      // own every POLL_MAX meanwhile)
+      const fnBusy = traced() ? Number(request.headers["x-shem-test-fn-busy"] ?? 0) : 0
+      let fnBusied = false
+      const fnPoll: typeof followed = fnBusy > 0 ? ((from: number, as?: any) => Effect.gen(function* () {
+        if (!fnBusied) {
+          fnBusied = true
+          const until = Date.now() + fnBusy
+          yield* Effect.log(`shem-golem: t616 fn-busy: ${handle} for ${fnBusy} ms`)
+          while (Date.now() < until) { yield* Effect.sleep(POLL_MAX); yield* Effect.ignore(Agents.getSelfMetadata as Effect.Effect<unknown, unknown>) }
+          yield* Effect.log(`shem-golem: t616 fn-busy over: ${handle}`)
+        }
+        return yield* (followed as any)(from, as)
+      })) as any : followed
+      return yield* answering({
+        poll: fnPoll,
+"""
+s = s.replace(a, b)
+open(p, "w").write(s)
+print("patched", p)
+import sys
+# Ticket 616's lease-lapse repro, the hook's second form (not landed): the router's first poll goes through, so its
+# slot is watched and its lease armed (a slot never polled has no watch, and no lease judged); the poll after it is
+# held back <ms>, a host call every POLL_MAX meanwhile: a router at work that stops polling, as 604's LS-8 has it after
+# a poll that gave it an element. Applied over t616-busy-patch.py's first form.
+T = sys.argv[1]
+p = f"{T}/code/shem-golem/src/shem-golem.ts"
+s = open(p).read()
+old = """      let fnBusied = false
+      const fnPoll: typeof followed = fnBusy > 0 ? ((from: number, as?: any) => Effect.gen(function* () {
+        if (!fnBusied) {
+          fnBusied = true"""
+new = """      let fnBusied = false, fnPolls = 0
+      const fnPoll: typeof followed = fnBusy > 0 ? ((from: number, as?: any) => Effect.gen(function* () {
+        // (its first poll goes through, arming its slot's watch and lease; the next is held back)
+        if (fnPolls++ >= 1 && !fnBusied) {
+          fnBusied = true"""
+assert s.count(old) == 1, s.count(old)
+s = s.replace(old, new)
+open(p, "w").write(s)
+print("patched", p)
