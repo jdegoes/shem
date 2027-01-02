@@ -1,0 +1,3 @@
+ok - load-proxy-check: own-bound, held-deploy, held-headers, held-body
+ok - load-proxy-check mutant plain-fetch: caught, failing exactly held-headers, held-body (held-headers: an answer whose headers were held past a cut of 500 ms: 502 "shem-golem deploy proxy: fetch failed (Header | held-body: an answer whose body was held silent past a cut of 500 ms: 502 "shem-golem deploy proxy: terminated (Body Tim)
+ok - load-proxy-check mutant unbounded: caught, failing exactly own-bound (own-bound: still running after 30000 ms, its hang guard)

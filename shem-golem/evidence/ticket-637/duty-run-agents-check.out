@@ -1,0 +1,6 @@
+ok - run-agents-check: slow-page-answers, page-progress, unanswered-fails, cursor-stuck, refused, undici-limit
+ok - run-agents-check mutant page-bound: caught (slow-page-answers: a page answered after 31 s: exit 1; stdout "# the listing of c-490 got no answer at page 3: TimeoutEr | unanswered-fails: a page never answered: exit 1; stdout "# the listing of c-490 got no answer at page 2: TimeoutError: T)
+ok - run-agents-check mutant silent-pages: caught (slow-page-answers: a page answered after 31 s: 0 page lines, not 3: exit 0; stdout "# agents before the run: 1007\n"; st | page-progress: a page at once, then 12 of 3 s, under a 30 s deadline for silence: exit 124; stdout "not ok - run-agents-)
+ok - run-agents-check mutant heartbeat: caught (unanswered-fails: a page never answered, under a 30 s deadline for silence: still running after 60 s: exit undefined (st)
+ok - run-agents-check mutant cursor-unchecked: caught (cursor-stuck: a page answering its own cursor: exit undefined (still running); stdout ""; stderr "ts so far, in 0.0 s\n#)
+ok - run-agents-check mutant plain-fetch: caught (undici-limit: a page answered once a probe sent after it was cut at 500 ms, its headers' limit: exit 1; stdout "# the li)

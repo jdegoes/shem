@@ -18,6 +18,7 @@
     "dist/",
     "src/",
     "scripts/deploy-server.mjs",
+    "scripts/load-proxy.mjs",
     "scripts/answer-kind.mjs"
   ],
   "dependencies": {

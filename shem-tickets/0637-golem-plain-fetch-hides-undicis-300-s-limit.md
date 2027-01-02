@@ -4,10 +4,10 @@ title: "Golem: Node code sends long requests with plain fetch, so undici's 300 s
 state: open
 kind: bug
 area: [provider-golem, tests]
-assignee: null
+assignee: agent-459
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
+decisions: [1428]
 resolution: null
 closed_by: null
 ---
@@ -72,7 +72,41 @@ one.
 - Go through the checks' calls listed above, and the unresolved ones,
   and move to `longFetch` any that can wait 300 s.
 
+## Done (2027-01-02): the code a user runs
+
+- `deploy.mjs`'s load proxy is its own module, `scripts/load-proxy.mjs`
+  (shipped in the package's `files`), which sends each call on through
+  `longFetch`, bounded by `LOAD_BOUND` alone. deploy.mjs gives it its
+  target, its bound, and the preload it holds a deployment's call for.
+  `scripts/load-proxy-check.mjs --mutants` checks it: an answer whose
+  headers, or whose body, are held past a 500 ms stand-in for undici's
+  limit comes through whole; a call never answered is cut at the
+  proxy's own bound; a deployment's call is held and refused as before.
+  Mutants `plain-fetch` (fails exactly held-headers and held-body) and
+  `unbounded` (fails exactly own-bound).
+- `scripts/run-agents.mjs`'s listing sends each page through
+  `longFetch`. `scripts/run-agents-check.mjs`'s new `undici-limit` case
+  lists a page under the stand-in; its mutant `plain-fetch` fails it
+  alone.
+- Both judge by order, not by a timer (decision 1426): a held answer is
+  released only once a probe, a plain `fetch` sent under the same limit
+  after the held request, has been cut. The held request's limit
+  started first, so a plain `fetch` of it is cut first. A probe not cut
+  in undici's words gives no verdict. Both checks, mutants included,
+  passed with the process stopped 200 ms of every 202 (evidence in
+  `code/shem-golem/evidence/ticket-637/`).
+
+The ticket stays open for the checks' calls listed above and the
+unresolved ones: under decision 1426, each is fixed as its own small
+change when it first fails.
+
 ## Log
 
 - 2027-01-02: filed by agent-a19f, from ticket 544's live deploy part,
   on the coordinator's direction: listed, not fixed, in 544.
+- 2027-01-02: agent-459: the load proxy and the run's listing moved to
+  `longFetch`, each with a check and mutants; the checks' calls stay
+  listed (decision 1426).
+- 2027-01-02: decision 1428 (the coordinator's): Golem's Node code
+  sends through `longFetch` always, called directly, a call's bound its
+  signal.

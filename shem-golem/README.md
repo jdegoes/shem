@@ -1487,6 +1487,18 @@ The CLI's own HTTP bounds (60 s for an answer) are lengthened for the
 held call to the script's (`GOLEM_HTTP_TIMEOUT`,
 `GOLEM_HTTP_READ_TIMEOUT`).
 
+The proxy (`scripts/load-proxy.mjs`) sends each call on through core's
+`longFetch` (`shem/node`), bounded by `LOAD_BOUND` (10 minutes) alone.
+Node's own `fetch` ends an answer whose headers take 300 s, and a body
+silent for 300 s, so a load answered after 5 minutes was cut under a
+bound of 10 (ticket 637). `scripts/load-proxy-check.mjs --mutants`
+(setup part) checks it against a stand-in for Golem. Its held cases run
+under a global dispatcher that ends headers and silent bodies at
+500 ms, in place of Node's 300 s. Each is judged by order: an answer is
+held until a probe under the same limit, sent after the held request,
+has been cut. Mutants: `plain-fetch` (the proxy sends with `fetch`) and
+`unbounded` (no bound on a call).
+
 Otherwise (another server's environment, whose CLI calls do not go
 through the proxy, or a staged revision that could not be loaded so),
 after `golem deploy`:
@@ -3138,10 +3150,18 @@ in `test.sh` and in `scripts/seen.sh`.
   on main.
 - A page that answers its own cursor as the next fails at once.
 
+Each page goes through core's `longFetch` (`shem/node`): Node's own
+`fetch` would end a page unanswered for 300 s, a bound of its own
+(ticket 637).
+
 `scripts/run-agents-check.mjs --mutants` (setup part) checks this
 against a fake listing, with mutants `page-bound`, `silent-pages`,
-`heartbeat` and `cursor-unchecked`. Its `page-progress` runs 13 pages,
-12 of them 3 s apart, under a 30 s deadline for silence, and is judged
+`heartbeat`, `cursor-unchecked` and `plain-fetch`. Its `undici-limit`
+runs the look under a global dispatcher that ends headers at 500 ms, in
+place of Node's 300 s, and answers the page only once a probe sent
+after it under the same limit was cut: `plain-fetch` fails it alone.
+Its `page-progress` runs 13 pages, 12 of them 3 s apart, under a 30 s
+deadline for silence, and is judged
 from the fake's own writes: a cut while a real gap between them
 reached the deadline was the feed's stall, and the case goes on with
 its next run, with no count (ticket 628). The look fails

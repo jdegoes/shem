@@ -62,10 +62,10 @@
 // switches forward.
 import { spawn } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { createServer } from "node:http"
 import { dirname as parentOf, isAbsolute, join } from "node:path"
 import { answerKind, updateAgents } from "./update-agents.mjs"
 import { deployServer } from "./scripts/deploy-server.mjs"
+import { loadProxy } from "./scripts/load-proxy.mjs"
 import { SDK } from "./generate.mjs"
 
 /** The Golem Effect SDK versions this Shem supports: the one it is built and tested with (this package's; ticket 108,
@@ -991,43 +991,15 @@ export const deploy = async (options = {}) => {
   const cliTarget = server.cli
   /** The proxy's calls under way: each sent on to Golem, if it was, and answered, or cut off at `LOAD_BOUND`. */
   const forwarding = new Set()
-  const proxy = await new Promise((resolve) => {
-    const server = createServer((req, res) => {
-      const chunks = []
-      req.on("data", (c) => chunks.push(c))
-      req.on("end", () => {
-        const job = forward1()
-        forwarding.add(job)
-        job.finally(() => forwarding.delete(job))
-      })
-      const forward1 = async () => {
-        try {
-          const deploying = req.method === "POST" && /^\/v1\/envs\/([^/]+)\/deployments$/.exec(req.url ?? "")
-          if (deploying) {
-            try { await preload(deploying[1]) }
-            catch (e) {
-              if (e instanceof Stopped) { res.writeHead(503, { "content-type": "text/plain" }).end(`shem-golem deploy: ${e.message}`); return }
-              say(`not loaded before the deployment (${String(e?.message ?? e).split("\n")[0]}): switching back after it instead`)
-            }
-            preloading = false
-          }
-          const headers = { ...req.headers }
-          // (hop-by-hop headers dropped: fetch sets its own, and refuses some)
-          for (const h of ["host", "content-length", "connection", "transfer-encoding", "expect", "keep-alive", "upgrade", "te", "trailer", "proxy-connection"]) delete headers[h]
-          const body = chunks.length === 0 || req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(chunks)
-          const r = await fetch(`${cliTarget}${req.url}`, { method: req.method, headers, body, signal: AbortSignal.timeout(LOAD_BOUND) })
-          const out = Buffer.from(await r.arrayBuffer())
-          const back = {}
-          r.headers.forEach((v, k) => { if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(k)) back[k] = v })
-          res.writeHead(r.status, back).end(out)
-        } catch (e) {
-          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" })
-          res.end(`shem-golem deploy proxy: ${String(e?.message ?? e)}${e?.cause ? ` (${String(e.cause?.message ?? e.cause)})` : ""}`)
-        }
-      }
-    })
-    server.listen(0, "127.0.0.1", () => resolve(server))
-  })
+  // (the proxy, scripts/load-proxy.mjs: each call sent on through longFetch, bounded by LOAD_BOUND alone, ticket 637)
+  const proxy = await loadProxy({ target: cliTarget, bound: LOAD_BOUND, forwarding, held: async (envId) => {
+    try { await preload(envId) }
+    catch (e) {
+      if (e instanceof Stopped) return `shem-golem deploy: ${e.message}`
+      say(`not loaded before the deployment (${String(e?.message ?? e).split("\n")[0]}): switching back after it instead`)
+    }
+    preloading = false
+  } })
   const proxyUrl = `http://127.0.0.1:${proxy.address().port}`
 
   // 1. the deploy, watched: switched back the moment it becomes current, unless its revisions were loaded before it

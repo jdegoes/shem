@@ -35,6 +35,7 @@ import { need } from "./env.mjs"
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { removedAmong, typeCounts } from "./agent-types.mjs"
+import { longFetch } from "shem/node"
 
 const [mode, file, ...expected] = process.argv.slice(2)
 if (!["snapshot", "seen", "types"].includes(mode) || file === undefined) { console.error("usage: run-agents.mjs snapshot|seen|types <file>"); process.exit(2) }
@@ -70,8 +71,9 @@ async function agents() {
     for (let n = 1; ; n++) {
       if (n > 1000) fail(`the listing of ${c} did not end within 1000 pages`)
       const t = Date.now()
-      // (no wall bound: the page is judged by the caller's deadline for silence, above)
-      const r = await fetch(`${api}/v1/components/${c}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }) })
+      // (no wall bound: the page is judged by the caller's deadline for silence, above; sent through longFetch, as
+      // Node's fetch would cut a page unanswered for 300 s, a bound of its own, ticket 637)
+      const r = await longFetch(`${api}/v1/components/${c}/workers/find`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ count: 500, precise: true, ...(cursor ? { cursor } : {}) }) })
         .catch((e) => fail(`the listing of ${c} got no answer at page ${n}: ${e?.name}: ${e?.message}${e?.cause ? ` (${e.cause.code ?? ""} ${e.cause.message ?? e.cause})` : ""}`))
       if (!r.ok) fail(`the listing of ${c} was refused at page ${n}: ${r.status} ${(await r.text()).slice(0, 200)}`)
       const page = await r.json()

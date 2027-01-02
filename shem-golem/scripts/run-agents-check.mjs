@@ -8,18 +8,32 @@
 //   - unanswered-fails: a page never answered fails the look under that deadline, hung, at the deadline and not after:
 //     a server that answers nothing is a failure, never waited on;
 //   - cursor-stuck: a page that answers its own cursor as the next fails at once, naming it;
-//   - refused: a page answered 500 fails, naming the page.
+//   - refused: a page answered 500 fails, naming the page;
+//   - undici-limit (ticket 637): a page is listed though the look's global dispatcher ends an answer's headers after
+//     0.5 s, a stand-in for Node's `fetch`, which ends them at 300 s: the page goes through core's `longFetch`, whose
+//     dispatcher has no limit. Judged by order, not by a timer (decision 1426): once the page's headers are sent
+//     (undici's `sendHeaders` channel), the look sends a probe, a plain `fetch` the fake never answers, and the fake
+//     answers the page only once the probe's connection was cut. The page's limit started first, so a plain `fetch` of
+//     it is cut first. A probe not cut (UND_ERR_HEADERS_TIMEOUT) gives no verdict.
 // Mutants (--mutants), each must fail: page-bound (a 30 s bound on a page again), silent-pages (no line per page),
 // heartbeat (a line said while a page is awaited, which would hide a hang), cursor-unchecked (a cursor that does not
-// advance, listed on).
+// advance, listed on); and plain-fetch (the page sent with Node's `fetch`, as before ticket 637), which must fail
+// exactly undici-limit.
 //   node scripts/run-agents-check.mjs [--mutants]
 import { spawn } from "node:child_process"
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createRequire } from "node:module"
+import { pathToFileURL } from "node:url"
 
 const SRC = readFileSync(new URL("./run-agents.mjs", import.meta.url), "utf8")
+const SHEM_NODE = import.meta.resolve("shem/node")
+/** undici, the npm package longFetch's dispatcher is of, as core resolves it (undici-limit's stand-in). */
+const UNDICI = pathToFileURL(createRequire(new URL(SHEM_NODE)).resolve("undici")).href
+/** The stand-in's limit on an answer's headers and a body's silence. */
+const LIMIT_MS = 500
 const PROGRESS = new URL("./progress.mjs", import.meta.url).pathname
 const here = (f) => JSON.stringify(new URL(f, import.meta.url).href)
 const COMPONENT = "c-490"
@@ -34,20 +48,24 @@ const SILENCE_MIN = 0.5
 const SILENCE_MS = SILENCE_MIN * 60_000
 
 /** A fake listing: `pages[i]` is `{ delay, n, cursor }` (ms before it answers, agents on it, the cursor it answers, or
- *  `"own"` for the one it was asked with), `{ never: true }`, or `{ status }`. Resolves to `{ url, close, asked }`. */
+ *  `"own"` for the one it was asked with), with `afterProbe` held until undici-limit's probe was cut, `{ never: true }`,
+ *  or `{ status }`. Resolves to `{ url, close, asked }`. */
 const fake = (pages) => new Promise((resolve) => {
   const asked = [], wrote = []
-  let first = 0
+  let first = 0, probed = false
+  const afterProbe = []
   const server = createServer((req, res) => {
     let body = ""
     req.on("data", (c) => { body += c })
     req.on("end", () => {
+      // (undici-limit's probe: never answered; its connection's close, the limit's cut, releases the pages held for it)
+      if (req.url === "/held") { req.socket.on("close", () => { probed = true; for (const go of afterProbe.splice(0)) go() }); return }
       const cursor = JSON.parse(body || "{}").cursor
       const i = cursor === undefined ? 0 : Number(cursor.page)
       asked.push(i)
       const p = pages[Math.min(i, pages.length - 1)]
       if (p.never) return
-      setTimeout(() => {
+      const answer = () => setTimeout(() => {
         if (p.status !== undefined) { res.writeHead(p.status); res.end("refused"); return }
         const workers = Array.from({ length: p.n }, () => ({ agentId: { agentId: `ShemCounter("a-${first++}")` } }))
         const next = p.cursor === "own" ? cursor : p.cursor === undefined ? undefined : { page: p.cursor }
@@ -55,6 +73,8 @@ const fake = (pages) => new Promise((resolve) => {
         res.end(JSON.stringify({ workers, ...(next === undefined ? {} : { cursor: next }) }))
         wrote.push(Date.now())
       }, p.delay ?? 0)
+      if (p.afterProbe && !probed) afterProbe.push(answer)
+      else answer()
     })
   })
   server.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections?.(); server.close() }, asked, wrote }))
@@ -63,17 +83,32 @@ const fake = (pages) => new Promise((resolve) => {
 /** Runs the look (`src`) in snapshot mode against `pages`, under the deadline for silence if `silence`; resolves to
  *  `{ code, out, err, ms, asked, gap }` (`gap`: the longest wait of the look on the fake, from its start to the first
  *  page written, between two written, or from the last to its end), or `{ hung: true }` if it has not ended by HANG. */
-const look = async (src, pages, silence) => {
+const look = async (src, pages, silence, limited = false) => {
   const dir = mkdtempSync(join(tmpdir(), "run-agents-check-"))
   const f = await fake(pages)
   try {
     const script = join(dir, "run-agents.mjs")
-    writeFileSync(script, src.replace('"./env.mjs"', here("./env.mjs")).replace('"./agent-types.mjs"', here("./agent-types.mjs")))
+    writeFileSync(script, src.replace('"./env.mjs"', here("./env.mjs")).replace('"./agent-types.mjs"', here("./agent-types.mjs")).replace('"shem/node"', JSON.stringify(SHEM_NODE)))
+    // (undici-limit's stand-in, loaded before the look: a global dispatcher ending an answer's headers at LIMIT_MS, and,
+    // once the page's headers are sent, a probe under it that the fake never answers, its cut said on stderr)
+    const preload = join(dir, "limit.mjs")
+    writeFileSync(preload, `import { Agent, setGlobalDispatcher } from ${JSON.stringify(UNDICI)}
+import diagnostics from "node:diagnostics_channel"
+setGlobalDispatcher(new Agent({ headersTimeout: ${LIMIT_MS}, bodyTimeout: ${LIMIT_MS} }))
+let sent = false
+diagnostics.channel("undici:client:sendHeaders").subscribe(({ request }) => {
+  if (sent || !String(request.path).includes("/workers/find")) return
+  sent = true
+  setImmediate(() => fetch(process.env.SHEM_GOLEM_API_URL + "/held").then(() => "answered", (e) => e?.cause?.code ?? String(e))
+    .then((got) => console.error("# stand-in: a probe sent after the page's headers: " + got)))
+})
+`)
     const golem = join(dir, "golem")
     writeFileSync(golem, `#!/bin/sh\necho "Selected app: fake"\necho '{"componentId":"${COMPONENT}"}'\n`)
     chmodSync(golem, 0o755)
     const cmd = silence ? [PROGRESS, "run-agents-snapshot", String(SILENCE_MIN), "--", process.execPath, script] : [script]
     const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, SHEM_GOLEM_API_URL: f.url, SHEM_GOLEM_COMPONENTS: "fake:main" }
+    if (limited) env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import ${pathToFileURL(preload).href}`
     delete env.SHEM_GOLEM_PROGRESS
     delete env.SHEM_GOLEM_HTTP
     const t = Date.now()
@@ -130,6 +165,12 @@ const check = async (src) => {
       const r = await look(src, [{ n: 100, cursor: 1 }, { n: 100, cursor: "own" }])
       if (r.hung || r.code !== 1 || !r.out.includes("answered page 2's own cursor")) return `a page answering its own cursor: ${said(r)}`
     },
+    "undici-limit": async () => {
+      const r = await look(src, [{ afterProbe: true, n: 9 }], false, true)
+      const probe = /# stand-in: a probe sent after the page's headers: (\S+)/.exec(r.err)?.[1]
+      if ((r.code === 0 || probe !== undefined) && probe !== "UND_ERR_HEADERS_TIMEOUT") return `no verdict: the probe was ${probe}, not cut UND_ERR_HEADERS_TIMEOUT: the stand-in for undici's limit is not in force: ${said(r)}`
+      if (r.hung || r.code !== 0 || !r.out.includes("# agents before the run: 9")) return `a page answered once a probe sent after it was cut at ${LIMIT_MS} ms, its headers' limit: ${said(r)}`
+    },
     "refused": async () => {
       const r = await look(src, [{ n: 100, cursor: 1 }, { status: 500 }])
       if (r.hung || r.code !== 1 || !r.out.includes("was refused at page 2: 500")) return `a page refused: ${said(r)}`
@@ -144,11 +185,14 @@ const MUTANTS = {
   "silent-pages": ["console.error(`# run-agents: ${c}: page", "void (`# run-agents: ${c}: page"],
   "heartbeat": ["const t = Date.now()\n      // (no wall bound", "const t = Date.now(); setInterval(() => console.error(\"# run-agents: waiting\"), 500).unref()\n      // (no wall bound"],
   "cursor-unchecked": ["if (JSON.stringify(page.cursor) === JSON.stringify(cursor)) fail(", "if (false) fail("],
+  "plain-fetch": ["const r = await longFetch(`${api}/v1/components/${c}/workers/find`", "const r = await fetch(`${api}/v1/components/${c}/workers/find`"],
 }
+/** The cases a mutant must fail, and no other (ticket 637's; the others are judged by a failure, as before). */
+const EXACT = { "plain-fetch": ["undici-limit"] }
 
 let bad = 0
 const failures = await check(SRC)
-if (failures.length === 0) console.log("ok - run-agents-check: slow-page-answers, page-progress, unanswered-fails, cursor-stuck, refused")
+if (failures.length === 0) console.log("ok - run-agents-check: slow-page-answers, page-progress, unanswered-fails, cursor-stuck, refused, undici-limit")
 else { bad++; for (const f of failures) console.log(`not ok - run-agents-check: ${f}`) }
 if (process.argv.includes("--mutants")) {
   const runs = await Promise.all(Object.entries(MUTANTS).map(async ([name, [from, to]]) => {
@@ -158,6 +202,8 @@ if (process.argv.includes("--mutants")) {
   for (const [name, f] of runs) {
     if (f === undefined) { bad++; console.log(`not ok - run-agents-check mutant ${name}: its text is not in scripts/run-agents.mjs`) }
     else if (f.length === 0) { bad++; console.log(`not ok - run-agents-check mutant ${name}: not caught`) }
+    else if (f.some((x) => x.includes("no verdict"))) { bad++; console.log(`not ok - run-agents-check mutant ${name}: NO VERDICT: ${f.join(" | ").slice(0, 300)}`) }
+    else if (EXACT[name] !== undefined && JSON.stringify(f.map((x) => x.slice(0, x.indexOf(":"))).sort()) !== JSON.stringify([...EXACT[name]].sort())) { bad++; console.log(`not ok - run-agents-check mutant ${name}: failed ${f.map((x) => x.slice(0, x.indexOf(":"))).join(", ")}, not exactly ${EXACT[name].join(", ")}`) }
     else console.log(`ok - run-agents-check mutant ${name}: caught (${f.map((x) => x.slice(0, 120)).join(" | ")})`)
   }
 }

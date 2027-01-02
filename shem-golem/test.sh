@@ -214,8 +214,12 @@ if part setup; then
   # scripts/own-curl.mjs; mutants wall, exit-curls, no-kill)
   node scripts/own-curl-check.mjs --mutants || exit 1
   # the run's look at its agents judged by progress, a line per page answered under the hang guard, never by a bound
-  # on a page (ticket 490, scripts/run-agents.mjs; mutants page-bound, silent-pages, heartbeat, cursor-unchecked)
+  # on a page (ticket 490, scripts/run-agents.mjs; mutants page-bound, silent-pages, heartbeat, cursor-unchecked), and
+  # its pages sent through longFetch, not cut by Node's fetch's limit (ticket 637; mutant plain-fetch)
   node scripts/run-agents-check.mjs --mutants || exit 1
+  # the deploy's load proxy: each call bounded by its own bound alone, sent through longFetch, not cut by Node's
+  # fetch's limit (ticket 637, scripts/load-proxy.mjs; mutants plain-fetch, unbounded)
+  node scripts/load-proxy-check.mjs --mutants || exit 1
   # an own await of a promise whose release has begun never starts, a failed completion included (decision 707)
   node scripts/own-release-check.mjs --mutants || exit 1
   # a started function call's inbox takes its writer for lost exactly at the mid-call bound, never unarmed or sooner
