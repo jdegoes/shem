@@ -84,5 +84,9 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   is reshaped: `Http.provider` keeps the runtime's `fetch`, and Node
   programs pass `longFetch` from `shem/node`. So the move this plan
   names probably imports from `shem/node`, not `shem/internal/fetch`;
-  check that when 563 lands. The move waits on ticket 577, which adds
-  Bun (`timeout: false`) to `longFetch`.
+  check that when 563 lands. The move waits on main-18's Bun longFetch
+  ticket (number pending), which adds Bun (`timeout: false`) to
+  `longFetch`.
+- 2027-01-02: corrected. The entry above first named that ticket 577.
+  That number is "cluster background reads off the loop" on main
+  (5ccd9165d), and the Bun ticket has no number on main yet.
