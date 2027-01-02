@@ -48,6 +48,8 @@ export const BLOCKS: ReadonlyArray<{ readonly from: number; readonly to: number;
   { from: 1270, to: 1279, branch: "console-web-detail-tabs, then console-tui-detail-347", tickets: [207, 347] },
   // (decision 1291 is ticket 328's, a Golem decision logged in this console block; it stands, and the block names it)
   { from: 1290, to: 1299, branch: "console-spend-551, and ticket 328's decision 1291", tickets: [551, 328] },
+  // (decision 1204: 1400 to 1449 are main-18's, the Shem builds', whose own blocks ran out; its decisions name any ticket)
+  { from: 1400, to: 1449, branch: "main-18 (the Shem builds)", tickets: null },
   { from: 1200, to: Number.POSITIVE_INFINITY, branch: "the console's lead", tickets: null }
 ]
 
