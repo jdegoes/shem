@@ -1,15 +1,15 @@
 ---
 id: 588
-title: "Console walks: a timed-out walk's trace rename races close and throws ENOENT"
-state: open
+title: "Console walks: a case's walks share one pending trace, and the rename throws ENOENT"
+state: closed
 kind: bug
 area: [console, test, web]
-assignee: unassigned
+assignee: console agent (console-probes-572)
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1294]
+resolution: fixed
+closed_by: console-probes-572
 ---
 
 ## Problem
@@ -25,14 +25,15 @@ Error: ENOENT: no such file or directory, rename '.../test-results/walks/
 dialog-reason-walk-ts-...-local-production-a-501-and-.pending-trace.zip'
 ```
 
-From reading `test/system/web/walk.ts` (not yet run): `close()` sets
-`artifacts.trace` to the pending path before
-`context.tracing.stop({ path })` has written it. A timeout calls the
-`onTestFailed` handler while `close()` may still be waiting on
-`tracing.stop`. The handler sees `artifacts.open` false and the pending
-path set, and its `renameSync` throws on the file that doesn't exist
-yet. The failure's trace is lost, the very one the artifacts exist to
-keep, and the job's log shows errors that aren't the test's.
+The cause, from reading `test/system/web/walk.ts`: the pending trace
+is named after the case's folder, `<folder>.pending-trace.zip`, and a
+case may start several walks. dialog-reason's case starts four. Each
+walk's `close()` writes its trace to that one path, over the one
+before, and each walk's `onTestFailed` handler renames it into the
+folder. The first rename moves the file, and every later one meets
+ENOENT. With three walks closed before the one that timed out, that's
+the two errors in the log. The folder also kept only the last closed
+walk's trace, under `trace.zip`.
 
 The timeouts themselves are ticket 572's (the probe's page cost).
 
@@ -58,3 +59,19 @@ throws on its own bookkeeping.
   properties-firefox (macos-15-intel) log. The cause was read from the
   code, not yet run. `walk.ts` is ticket 572's file, so this is
   planned for 572's agent after 572.
+- 2027-01-02: the lead's first reading was wrong: the rename racing
+  `tracing.stop`. `close()` sets `artifacts.open` false only after
+  `await tracing.stop`, so a handler can't see the file unwritten. The
+  console agent found the shared path instead (above), and the lead
+  agreed.
+- 2027-01-02: fixed on 572's branch, in its own commit (decision
+  1294). Each walk in a case now has its own number. The first keeps
+  `failed.png` and `trace.zip`, the next `failed-2.png` and
+  `trace-2.zip`, and so on, each with its own pending trace.
+  The plant is "a case of two walks" in
+  `test/system/web/artifacts-plant.walk.ts`. It closes two walks and
+  then fails. walk.walk.ts runs it in a child vitest and expects the
+  case's folder to hold exactly `failed.png`, `failed-2.png`,
+  `trace.zip` and `trace-2.zip`, with nothing pending and no ENOENT.
+  On main, the folder held `failed.png` and `trace.zip` only (572's
+  Log has the fail-first). Closed.

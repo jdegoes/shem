@@ -8,7 +8,7 @@
 // request. The probe clicks each control not yet proven live in a second page of the same session, opened at the
 // walk's address, so the walk's own page is never disturbed.
 import AxeBuilder from "@axe-core/playwright"
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { type Browser, type BrowserContext, chromium, firefox, type Page, webkit } from "playwright"
@@ -316,8 +316,10 @@ export interface Walk {
   readonly page: Page
   /** Presses `key`, waits for the page to settle, and fails (throws) on anything the per-step assertions find. */
   readonly press: (key: string) => Promise<void>
-  /** How many probe pages the dead-control check has loaded so far (ticket 549). */
+  /** How many probe pages the dead-control check has loaded so far (ticket 549): each a load of the probe page. */
   readonly probes: () => number
+  /** How many pages the dead-control check has opened for its probes (ticket 572): one a read that probes. */
+  readonly probePages: () => number
   /** The page's state as the assertions read it. */
   readonly state: () => Promise<PageState>
   /** Runs axe on the page as it is now; fails on a serious or critical violation. */
@@ -333,14 +335,16 @@ export interface WalkOptions {
    *  keep running. A test moves it with `page.clock.setFixedTime`, so an age the page shows is exact (ticket 483). */
   readonly fixedTime?: number
   readonly servers?: Servers
+  /** Test-only (ticket 572): `close` waits this long after writing its trace, so a case can time out while it closes. */
+  readonly holdCloseMs?: number
 }
 
 /** Starts the servers (unless given), opens the console's printed URL, and returns the walk. */
 /** Where a failed walk leaves its screenshot and trace (ticket 549): `test-results/walks/<file>-<case>/`, under CI or
  *  `$SHEM_CONSOLE_WALK_ARTIFACTS=1`; off otherwise, so local runs pay nothing. Every walk keeps a Playwright trace
  *  then (it cost 6% of the Firefox tier, 249 s against 264 s); `$SHEM_CONSOLE_WALK_TRACE` overrides it: `none`, or
- *  the walk files to trace, comma separated. */
-export const ARTIFACTS = join(fileURLToPath(new URL("../../../", import.meta.url)), "test-results", "walks")
+ *  the walk files to trace, comma separated. `$SHEM_CONSOLE_WALK_ARTIFACTS_DIR` moves the folder (ticket 572's plant). */
+export const ARTIFACTS = process.env.SHEM_CONSOLE_WALK_ARTIFACTS_DIR ?? join(fileURLToPath(new URL("../../../", import.meta.url)), "test-results", "walks")
 const artifactsOn = () => process.env.SHEM_CONSOLE_WALK_ARTIFACTS === "1" || (process.env.CI !== undefined && process.env.CI !== "" && process.env.SHEM_CONSOLE_WALK_ARTIFACTS !== "0")
 const traced = (file: string) => {
   const names = process.env.SHEM_CONSOLE_WALK_TRACE
@@ -353,14 +357,22 @@ const caseFolder = () => {
   return { file: basename(st.testPath ?? "walk"), dir: join(ARTIFACTS, `${slug(basename(st.testPath ?? "walk"))}-${slug(st.currentTestName ?? "case")}`) }
 }
 
+/** How many walks each case's folder has had started in it (ticket 588). */
+const walksIn = new Map<string, number>()
+
 export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
+  const began = performance.now()
   const servers = options.servers ?? await startServers(options.dev)
   const browser = await launch()
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   // (ticket 549: a failed walk leaves a screenshot at its failing read, and in the traced files a trace from its start)
   // (a walk started in a hook, with no test running, keeps nothing: no test of its own can be seen to fail)
   const artifacts = artifactsOn() && expect.getState().currentTestName !== undefined
-    ? { ...caseFolder(), shot: undefined as Buffer | undefined, trace: undefined as string | undefined, open: true } : undefined
+    ? { ...caseFolder(), shot: undefined as Buffer | undefined, trace: undefined as string | undefined, open: true, closing: undefined as Promise<void> | undefined, n: 0 } : undefined
+  // (ticket 588: a case may start several walks; each keeps its own files, the first as failed.png and trace.zip, the
+  //  next as failed-2.png and trace-2.zip, and its own pending trace, so no walk's close overwrites another's)
+  if (artifacts !== undefined) artifacts.n = walksIn.set(artifacts.dir, (walksIn.get(artifacts.dir) ?? 0) + 1).get(artifacts.dir)!
+  const named = (base: string, ext: string) => artifacts === undefined || artifacts.n <= 1 ? `${base}.${ext}` : `${base}-${artifacts.n}.${ext}`
   const tracing = artifacts !== undefined && traced(artifacts.file)
   if (tracing) await context.tracing.start({ screenshots: true, snapshots: true })
   await context.addInitScript(TRACK)
@@ -373,37 +385,69 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   const proven = new Set<string>()
   const axed = new Set<string>()
 
-  let loads = 0, sent = 0
+  let loads = 0, sent = 0, keys = 0
   context.on("request", (r) => { if (r.method() !== "GET" && r.method() !== "HEAD") sent++ })
   // (ticket 549: a control a fresh load of the address does not draw, a dialog's, is remembered with what that load
-  //  depends on: the address, the writes sent from any page of the walk, localStorage and the cookie, which a probe
-  //  page shares; not sessionStorage, which it does not. Until one changes, it is not probed again after every key.
+  //  depends on: the address, the writes sent from any page of the walk, localStorage and the cookie, which the probe
+  //  page shares; not sessionStorage or `window.name`, which the probe page, one tab for a read's loads (ticket 572),
+  //  has cleared before each load, and not the history stack, as no probe uses the browser's back. Until one changes, it is not probed
+  //  again after every key.
   //  A server that changes with no write from the walk, by a timer or another caller, is seen at the next change)
   const unreached = new Map<string, string>()
   const loadKey = async () => `${page.url()}\n${sent}\n${await page.evaluate(() =>
     JSON.stringify([Object.entries(localStorage).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0), document.cookie]))}`
+  // (ticket 572: one probe page for each read that probes, closed after it, as a new page for each probe was. Each probe
+  //  is a fresh load of that page. The read's first load finds every control a fresh load does not draw, with no load
+  //  of its own; each control it does draw is clicked in a load of its own, as a click may leave the page changed in a
+  //  way no fingerprint sees, a script's variable. After a click the page is let settle first: a live click's document
+  //  may still navigate after the 400 ms that proved it live (a connection switch's late `location` assign), and a
+  //  load begun before it would be cut by it. `quiet` waits until the fetches are answered, so a fetch's navigation
+  //  has begun and the next load supersedes it. A timer a click sets to navigate later than that would still cut
+  //  the next load; the walk then fails, loudly, with the navigation named. So the real load is never retried)
+  let probePages = 0
+  // (what a tab keeps across its loads and a new page did not have: a probe's click must not reach the next probe.
+  //  effect/ui's BrowserRouter keeps scroll positions in sessionStorage; with them kept, probe loads were cut)
+  const forget = (probe: Page) => probe.evaluate(() => { try { sessionStorage.clear() } catch {} window.name = "" }).catch(() => undefined)
+  const load = async (probe: Page) => {
+    await forget(probe)
+    loads++
+    await step("the dead-control probe's load", async () => {
+      await probe.goto(page.url())
+      await quiet(probe)
+    }, probe, WAIT_MS)
+  }
   const dead = async (): Promise<ReadonlyArray<string>> => {
     const found = (await controlsOf(page)).filter((c) => !proven.has(c.sig))
     if (found.length === 0) return []
     const key = await loadKey()
     const out: Array<string> = []
-    for (const c of found) {
-      if (c.hash) { out.push(c.sig); continue }
-      if (unreached.get(c.sig) === key) continue
-      loads++
-      const probe = await context.newPage()
-      try {
+    const asked = found.filter((c) => {
+      if (c.hash) { out.push(c.sig); return false }
+      return unreached.get(c.sig) !== key
+    })
+    if (asked.length === 0) return out
+    const probe = await context.newPage()
+    probePages++
+    try {
+      await load(probe)
+      let fresh = true
+      // (what a fresh load draws: a control it does not is not reached by the address alone, left for a later step)
+      const drawn = new Set((await controlsOf(probe)).map((x) => x.sig))
+      for (const c of asked) {
+        if (!drawn.has(c.sig)) { unreached.set(c.sig, key); continue }
+        if (!fresh) await load(probe)
+        fresh = false
         const live = await step(`the dead-control probe of ${c.sig}`, async () => {
-          await probe.goto(page.url())
-          await quiet(probe)
           const there = (await controlsOf(probe)).find((x) => x.sig === c.sig)
           return there === undefined ? undefined : isLive(probe, there.i)
         }, probe, WAIT_MS)
-        if (live === undefined) { unreached.set(c.sig, key); continue } // (not reached by the address alone: left for a later step)
+        // (the click's document settled: what it started, a fetch and the navigation after it, is begun before the next load)
+        await step("the dead-control probe's click settled", () => quiet(probe).catch(() => undefined), probe, WAIT_MS)
+        if (live === undefined) { unreached.set(c.sig, key); continue } // (drawn by one load, not this one: left for later)
         if (live) proven.add(c.sig)
         else out.push(c.sig)
-      } finally { await probe.close() }
-    }
+      }
+    } finally { await probe.close() }
     return out
   }
   const state = async (): Promise<PageState> => ({
@@ -440,6 +484,7 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
   // (each press a step of its own, and each of its parts: so a press that never returns names the part it is in)
   const press = (key: string) => step(`press ${key}`, async () => {
     const before = last
+    keys++
     await step("the key", () => page.keyboard.press(key), page)
     await settle(page)
     const after = await step("state", state, page, 0)
@@ -452,27 +497,42 @@ export const startWalk = async (options: WalkOptions = {}): Promise<Walk> => {
     // (a failure seen while the page is still open, as a timeout is, is drawn now; after close, from what close kept)
     try { onTestFailed(async () => {
       mkdirSync(artifacts.dir, { recursive: true })
+      // (ticket 572: a case that times out while its walk closes waits for close to keep what it keeps, then moves it
+      //  in; before, it found the page still open, could stop no trace, and left `.pending-trace.zip` beside the folder)
+      if (artifacts.closing !== undefined) await artifacts.closing.catch(() => undefined)
       if (artifacts.open) {
-        await page.screenshot({ path: join(artifacts.dir, "failed.png") }).catch(() => undefined)
-        if (tracing) await context.tracing.stop({ path: join(artifacts.dir, "trace.zip") }).catch(() => undefined)
+        await page.screenshot({ path: join(artifacts.dir, named("failed", "png")) }).catch(() => undefined)
+        if (tracing) await context.tracing.stop({ path: join(artifacts.dir, named("trace", "zip")) }).catch(() => undefined)
         return
       }
-      if (artifacts.shot !== undefined) writeFileSync(join(artifacts.dir, "failed.png"), artifacts.shot)
-      if (artifacts.trace !== undefined) renameSync(artifacts.trace, join(artifacts.dir, "trace.zip"))
+      if (artifacts.shot !== undefined) writeFileSync(join(artifacts.dir, named("failed", "png")), artifacts.shot)
+      if (artifacts.trace !== undefined) renameSync(artifacts.trace, join(artifacts.dir, named("trace", "zip")))
     }); onTestFinished(({ task }) => { if (task.result?.state !== "fail" && artifacts.trace !== undefined) rmSync(artifacts.trace, { force: true }) }) } catch {}
   }
   return {
-    servers, browser, context, page, press, state, axe, probes: () => loads,
+    servers, browser, context, page, press, state, axe, probes: () => loads, probePages: () => probePages,
     close: async () => {
+      // (ticket 572: each walk's probe loads and pages against its keys and its time, so a walk's probe cost is read
+      //  from any run's log)
+      // (`$SHEM_CONSOLE_WALK_PROBES`: a file each case's line is appended to, as vitest keeps a passed test's log quiet)
+      const line = `[walk] probe loads ${loads}, probe pages ${probePages}, keys ${keys}, ${Math.round(performance.now() - began)} ms: ${basename(expect.getState().testPath ?? "walk")} > ${expect.getState().currentTestName ?? "(hook)"}`
+      console.log(line)
+      if (process.env.SHEM_CONSOLE_WALK_PROBES) appendFileSync(process.env.SHEM_CONSOLE_WALK_PROBES, `${line}\n`)
       if (artifacts !== undefined) {
         // (kept in case the test turns out failed: the screenshot in memory, the trace beside the case's folder)
-        artifacts.shot = await page.screenshot().catch(() => undefined)
-        if (tracing) {
-          mkdirSync(ARTIFACTS, { recursive: true })
-          artifacts.trace = `${artifacts.dir}.pending-trace.zip`
-          await context.tracing.stop({ path: artifacts.trace }).catch(() => { artifacts.trace = undefined })
+        const keep = async () => {
+          artifacts.shot = await page.screenshot().catch(() => undefined)
+          if (tracing) {
+            mkdirSync(ARTIFACTS, { recursive: true })
+            artifacts.trace = `${artifacts.dir}.pending-${named("trace", "zip")}`
+            await context.tracing.stop({ path: artifacts.trace }).catch(() => { artifacts.trace = undefined })
+          }
+          // (the hold sits where a slow trace write does: after the trace is written, before close says it's kept)
+          if (options.holdCloseMs !== undefined) await new Promise((go) => setTimeout(go, options.holdCloseMs))
+          artifacts.open = false
         }
-        artifacts.open = false
+        artifacts.closing = keep()
+        await artifacts.closing
       }
       await browser.close(); if (options.servers === undefined) await servers.stop()
     }

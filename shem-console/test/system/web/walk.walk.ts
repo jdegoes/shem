@@ -1,7 +1,12 @@
 // Ticket 332, system: the walk helper proves itself (test/system/web/walk.ts). A clean walk over the real
 // `shem console --web` passes; a planted dead control, a page error, an axe violation and a key that writes on its own
 // each fail the walk. Each fault is planted in the page by an init script, never in the console's sources.
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
+import { PACKAGE } from "../../fixture/shem-dev.ts"
 import { overflowOf, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers
@@ -58,6 +63,70 @@ describe("the walk helper", () => {
 ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})() }`)}`
     assert.match(await failureOf(plant, ["j", "k"]) ?? "", /dead controls: button "Retry everything"/)
   }, 120_000)
+
+  it("controls a fresh load does not draw cost one probe load a read, all in one probe page (#572)", async () => {
+    // (`j` draws five buttons in the page alone, where a fresh load does not draw them: a fresh load finds all five
+    //  missing at once, not one load each, and no probe opens a page of its own)
+    const five = `window.addEventListener("keydown", (e) => {
+      if (e.key !== "j" || document.querySelector("#planted-five") !== null) return
+      const d = document.createElement("div"); d.id = "planted-five"
+      for (let n = 0; n < 5; n++) { const b = document.createElement("button"); b.textContent = "Step " + n; b.onclick = () => b.setAttribute("data-hit", "1"); d.append(b) }
+      document.body.prepend(d)
+    })`
+    const cost = async (plant: string | undefined) => {
+      const walk = await startWalk({ servers, ...(plant === undefined ? {} : { initScript: plant }) })
+      try {
+        await walk.page.waitForFunction(() => document.querySelector('[role="grid"]')?.getAttribute("aria-rowcount") === "5")
+        let opened = 0
+        walk.context.on("page", () => { opened++ })
+        const before = walk.probes()
+        await walk.press("j")
+        return { loads: walk.probes() - before, opened }
+      } finally { await walk.close() }
+    }
+    const clean = await cost(undefined), planted = await cost(five)
+    assert.isAtMost(planted.loads, clean.loads + 1, `five controls no load draws cost ${planted.loads - clean.loads} probe loads beyond the clean walk's ${clean.loads}`)
+    assert.isAtMost(planted.opened, 1, `the probes of one key opened ${planted.opened} pages`)
+  }, 120_000)
+
+  it("a probe after one that set sessionStorage and window.name sees neither (#572)", async () => {
+    // (one probe page is one tab: what "Mark" leaves in it must not make "Check", live in a fresh tab, read as dead)
+    const plant = whenDrawn(`() => {
+      const d = document.createElement("div")
+      const mark = document.createElement("button"); mark.textContent = "Mark"
+      mark.onclick = () => { sessionStorage.setItem("planted-mark", "1"); window.name = "planted-mark"; mark.setAttribute("data-hit", "1") }
+      const check = document.createElement("button"); check.textContent = "Check"
+      check.onclick = () => { if (sessionStorage.getItem("planted-mark") === null && window.name !== "planted-mark") check.setAttribute("data-hit", "1") }
+      d.append(mark, check); document.body.prepend(d)
+    }`)
+    assert.strictEqual(await failureOf(plant, ["j"]), undefined)
+  }, 120_000)
+
+  it("a failed case keeps its walks' traces in its folder: one that times out while its walk closes, one of two walks (#572, #588)", () => {
+    // (the two failing cases run in a child vitest of their own, with the artifacts on and in a folder of its own, so
+    //  nothing of them, their settings or a body run past its bound, reaches another case)
+    const dir = mkdtempSync(join(tmpdir(), "walk-artifacts-"))
+    try {
+      const run = spawnSync(process.execPath, [join(PACKAGE, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "web", "test/system/web/artifacts-plant.walk.ts"], {
+        cwd: PACKAGE, encoding: "utf8", timeout: 150_000,
+        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", SHEM_CONSOLE_PLANT_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS_DIR: dir, SHEM_CONSOLE_WALK_TRACE: "all" }
+      })
+      const out = `${run.stdout}\n${run.stderr}`
+      assert.strictEqual(run.status, 1, `the plant's two cases fail, by design:\n${out.slice(-3000)}`)
+      // (the exit is the plants' own: its two cases failed, and nothing else ran or failed)
+      assert.match(out, /Tests\s+2 failed \(2\)/, `the child ran the two planted cases and both failed:\n${out.slice(-3000)}`)
+      for (const name of ["a case that times out while its walk closes", "a case of two walks"])
+        assert.match(out, new RegExp(`FAIL .*artifacts-plant\\.walk\\.ts > .* > ${name}`), `${name}: failed`)
+      assert.notMatch(out, /ENOENT/, "no failure handler throws on its own bookkeeping")
+      const names = readdirSync(dir).sort()
+      assert.deepStrictEqual(names.filter((n) => n.includes(".pending-")), [], `left pending: ${names.join(", ")}`)
+      const folder = (part: string) => names.find((n) => n.includes(part) && !n.endsWith(".zip"))
+      const timedOut = folder("times-out-while-its-walk-closes"), two = folder("two-walks")
+      assert.ok(timedOut !== undefined && two !== undefined, `the cases' folders: ${names.join(", ")}`)
+      assert.include(readdirSync(join(dir, timedOut)), "trace.zip", "#572: the timed-out case's trace is in its folder")
+      assert.deepStrictEqual(readdirSync(join(dir, two)).sort(), ["failed-2.png", "failed.png", "trace-2.zip", "trace.zip"], "#588: both walks' files")
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }, 180_000)
 
   it("a page error fails the walk", async () => {
     const plant = `window.addEventListener("keydown", (e) => { if (e.key === "j") setTimeout(() => { throw new Error("a planted page error") }) })`
