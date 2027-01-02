@@ -215,6 +215,18 @@ export const currentDeployment = async ({ args = [], env = process.env, cwd = pr
 }
 
 /**
+ * The current deployment of the environment `args` select, with its version label (ticket 558), read as
+ * `currentDeployment` reads it: `{ environment, deployment, version }`, `version` the label Golem keeps with it
+ * (`deploymentVersion`), undefined when the environment has no deployment or it has none. Rejects with a HistoryError.
+ */
+export const currentVersion = async ({ args = [], env = process.env, cwd = process.cwd() } = {}) => {
+  const { environment, get } = await historyOf({ args, env, cwd })
+  const current = (await get(`envs/${environment}`))?.currentDeployment
+  const deployment = current?.deploymentRevision, version = current?.deploymentVersion
+  return { environment, deployment: typeof deployment === "number" ? deployment : undefined, version: typeof version === "string" && version !== "" ? version : undefined }
+}
+
+/**
  * The deployments Golem keeps of the environment `args` select (ticket 77), newest first: `{ environment, current,
  * deployments }`, each deployment `{ revision, version, hash, created, components }` (`version` the label the deploy
  * gave it, `created` its time when Golem says it, else null; `components` each component's revision in it, `{ name,

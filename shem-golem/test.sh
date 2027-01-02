@@ -294,8 +294,10 @@ if part setup; then
   # a mutant per route class (the gate itself, inspectionGate, is the core's: its test/inspection-gate.ts)
   node scripts/inspection-gate.mjs
   # `shem --provider golem-local`'s checks before anything starts (ticket 57; local.mjs): no golem CLI, a
-  # --golem-server not answering, the note that nothing is kept
+  # --golem-server not answering, the note that nothing is kept; a build deployed only when the server runs another
+  # (ticket 558, CLI-GL6), with its mutants always-deploy and never-deploy
   node scripts/cli-local.mjs
+  node scripts/local-deploy-mutants.mjs || exit 1
   # shem-golem's deploy library (`shem-golem/deploy`, deploy.mjs; ticket 76) with a stand-in golem and REST API: its
   # typed result, exit 3 for an application that did not start or a server not reached, and the wrappers over it.
   # Its progress deadline (ticket 181): its longest silence is one run of the script against a copy of the library (the
@@ -919,7 +921,8 @@ part deploy && { checked cli-deploy 4 node scripts/cli-deploy.mjs || fail=1; }
 part deploy && { checked cli-deploy-generated 8 node scripts/cli-deploy-generated.mjs || fail=1; }
 # `shem ... --provider golem-local --golem-server` (ticket 57; scripts/cli-local-golem.mjs on this run's server):
 # call, create, submit and trigger as on memory, keys and receipts kept across commands, and serve answering --url
-# commands (its standalone case, a throwaway server of its own, runs only when the script is run alone)
+# commands, and an unchanged app deployed once, a changed one again (ticket 558, CLI-GLS5; its standalone case, a
+# throwaway server of its own, runs only when the script is run alone)
 part deploy && { checked cli-local-golem 4 node scripts/cli-local-golem.mjs || fail=1; }
 part deploy && { node scripts/tree-copy-check.mjs --same "${TMPDIR:-/tmp}/tree-snap-deploy-$run.json" "the deploy part" || fail=1; }
 # the tree guard's live mutant deploy-in-package (ticket 318): this app deployed again from the package folder itself

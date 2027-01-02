@@ -3126,7 +3126,11 @@ shem skill --path                              # the skill for coding agents' fo
   sent to its router: `--golem-server <url>` reuses a running one, which keeps
   its agents, its HTTP API on 9006 or `$SHEM_GOLEM_HTTP`'s port; without it a
   throwaway server is started and stopped for the command, said in a note; the
-  `golem` CLI, the server, its start and the deploy each exit 3 when they fail).
+  build is deployed only when the server's current deployment is another one:
+  each build's hash is its deployment's version label, `shem-local-<hex>`, and
+  a command whose label the server already runs deploys nothing, said in a
+  note; the `golem` CLI, the server, its start and the deploy each exit 3 when
+  they fail).
   The choice: the flag, else an in-process target's `provider`, else
   `$SHEM_PROVIDER`, else package.json's `"shem": {"provider"}`, else `memory`
   (`sqlite` for `serve`). A module with its provider refuses `--provider` (exit

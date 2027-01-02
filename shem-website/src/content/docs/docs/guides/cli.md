@@ -228,7 +228,10 @@ not change them.
   `golem` CLI and `shem-golem` installed beside the module, and
   implementations that run on the Golem Effect SDK's effect (4.0.0). It
   is slow: building and deploying take tens of seconds or more, said in
-  a note with the time; `serve --provider golem-local` pays it once. A
+  a note with the time, so a build the server already runs (its hash,
+  the deployment's version label, the one Golem reports for the server's
+  current deployment) is not deployed again, said in a note;
+  `serve --provider golem-local` pays the start once. A
   `golem` that does not run, a `--golem-server` that does not answer, a
   server that does not start or a deploy that fails is exit 3, saying
   which.

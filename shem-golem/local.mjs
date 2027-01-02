@@ -10,7 +10,12 @@
 //      project's .shem/local/golem/, standalone (its own golem.yaml, apart from `shem deploy golem`'s: the app
 //      `<name>-local`, its permission cards from the module's actors, the server's ports);
 //   4. the deploy: through `deployLocal`, the one seam to Shem's Golem deploy (shem-golem's deploy library,
-//      ./deploy.mjs, in process: it holds traffic until the new revision has loaded and moves Shem's agents);
+//      ./deploy.mjs, in process: it holds traffic until the new revision has loaded and moves Shem's agents), made
+//      only when the server does not already run this build (ticket 558): the generated application's hash
+//      (`revisionOf`) is its deployment's version label (`version:` in its golem.yaml), and the label of the
+//      server's current deployment, read from Golem (`deployedLocal`: its REST API's `deploymentVersion`), is
+//      compared with it. The same label: no deploy, said in a note. Another, none, a throwaway server, or a label that
+//      cannot be read: deployed, the note saying which;
 //   5. requests: each sent to the router (`ShemHttp`, at /shem) on the server's HTTP API, at the app's domain.
 //
 // `restartActor` (`shem restart <actor> <key>` behind `serve`, ticket 72) restarts one actor's agent on that server:
@@ -20,11 +25,13 @@
 // `stop` stops a throwaway server and removes its folder. `check` (for `shem doctor` and `shem check --providers all`)
 // does step 1 only.
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { deploy as golemDeploy } from "./deploy.mjs"
-import { appNameOf, componentOf, golemYaml, LOCAL, generate } from "./generate.mjs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { currentVersion, deploy as golemDeploy } from "./deploy.mjs"
+import { appNameOf, BUNDLE, componentOf, golemYaml, LOCAL, generate } from "./generate.mjs"
 import { interruptedAfter, lastOplogIndex, oplogDocuments } from "shem/internal/history"
 
 /** How long a throwaway server has to write its ports (Golem's start, its first time on a machine included). */
@@ -86,6 +93,42 @@ export const deployLocal = async ({ cwd, manifest, api }) => {
   } catch (e) { return { code: -1, out: `${out}${String(e?.message ?? e)}` } }
 }
 
+/** This package's sources, which every generated component's tsconfig includes and its entry imports (generate.mjs). */
+const OWN_SRC = join(dirname(fileURLToPath(import.meta.url)), "src")
+/** The files of the generated application (in `dir`) that make what Golem builds: what `generate` writes (its
+ *  golem.yaml before its version line, the cards, package.json with the SDK's version, tsconfig.json, the entry and
+ *  the module's bundle) and this package's sources it includes. Golem's own files there (its agent guides, what its
+ *  build writes, node_modules) are not read: they are not the build's input, and Golem writes them after a hash. */
+const builtFrom = (dir) => [
+  ...["golem.yaml", "cards.yaml", "package.json", "tsconfig.json", join("src", "main.ts"), join("src", BUNDLE)].map((f) => [f, join(dir, f)]),
+  ...readdirSync(OWN_SRC).filter((f) => f.endsWith(".ts")).sort().map((f) => [`shem-golem/src/${f}`, join(OWN_SRC, f)])
+]
+/** The revision of the generated application in `dir` (ticket 558): a hash of the files it is built from (each
+ *  named, a file not there named as absent), as the version label `shem-local-<16 hex digits>`. */
+export const revisionOf = (dir) => {
+  const h = createHash("sha256")
+  for (const [name, file] of builtFrom(dir)) {
+    h.update(`${name}\0`)
+    h.update(existsSync(file) ? readFileSync(file) : "(absent)")
+    h.update("\0")
+  }
+  return `shem-local-${h.digest("hex").slice(0, 16)}`
+}
+
+/** The version label of the current deployment of the generated application (`manifest`, in `cwd`) on the server at
+ *  `api`, as Golem reports it (deploy.mjs's `currentVersion`): `{ version }`, `version` undefined when the server
+ *  has none of the application deployed, or `{ error }` when it cannot be read. */
+export const deployedLocal = async ({ cwd, manifest, api }) => {
+  try {
+    const r = await currentVersion({ args: ["-A", manifest, "-L"], cwd, env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: api, SHEM_GOLEM_API_URL: api } })
+    return { version: r.version }
+  } catch (e) {
+    // (no component of the application on that server: nothing deployed, not a failure to read)
+    if (e?.kind === "none") return { version: undefined }
+    return { error: String(e?.message ?? e) }
+  }
+}
+
 /** A `golem` command run to its end, not blocking the process (the version serves requests meanwhile). */
 const golemAsync = (args, options) => new Promise((done) => {
   const child = spawn("golem", args, { ...options, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 })
@@ -104,6 +147,7 @@ export const make = (io = {}) => {
   const server = io.startServer ?? startServer
   const gen = io.generate ?? generate
   const deploy = io.deploy ?? deployLocal
+  const deployed = io.deployed ?? deployedLocal
   const send = io.fetch ?? fetch
   const env = io.env ?? process.env
   const golemRun = io.golemAsync ?? golemAsync
@@ -132,10 +176,20 @@ export const make = (io = {}) => {
     try {
       const standalone = golemYaml(app, { dir: ".", ...(running.localServer === undefined ? {} : { localServer: running.localServer }) }).replace(/^(#.*\n)+\n?/, "")
       made = await gen({ project: home, module, actors, component: componentOf(app), into: LOCAL, standalone })
-      const t0 = Date.now()
-      const deployed = await deploy({ cwd: made.dir, manifest: made.manifest, api: running.api })
-      if (deployed.code !== 0) throw new Error(`the application's Golem component was not deployed (exit ${deployed.code}): ${tail(deployed.out, 1)}`)
-      note(`golem-local deployed ${componentOf(app)} to ${running.api} in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
+      // (ticket 558: this build's revision, its deployment's version label, against the label of the server's current
+      // deployment as Golem reports it; a throwaway server has none)
+      const revision = revisionOf(made.dir)
+      appendFileSync(made.manifest, `\n# (this build's revision: shem's golem-local deploys it only when the server's current deployment has another)\nversion: ${JSON.stringify(revision)}\n`)
+      const there = golemServer === undefined ? { fresh: true } : await deployed({ cwd: made.dir, manifest: made.manifest, api: running.api })
+      if (there.version === revision) note(`golem-local: ${running.api} already runs ${componentOf(app)} at this revision (${revision}), so it is not deployed again`)
+      else {
+        const why = there.fresh ? "a new server" : there.error !== undefined ? `its revision there could not be read: ${there.error}`
+          : there.version === undefined ? "none of it deployed there" : `the server ran ${there.version}`
+        const t0 = Date.now()
+        const r = await deploy({ cwd: made.dir, manifest: made.manifest, api: running.api })
+        if (r.code !== 0) throw new Error(`the application's Golem component was not deployed (exit ${r.code}): ${tail(r.out, 1)}`)
+        note(`golem-local deployed ${componentOf(app)} at ${revision} to ${running.api} in ${((Date.now() - t0) / 1000).toFixed(1)} s (${why})`)
+      }
     } catch (e) {
       await running.stop()
       throw e

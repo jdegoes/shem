@@ -87,11 +87,20 @@ its own `golem.yaml`, the app `<name>-local`, a throwaway server's
 ports), deploys it through `deployLocal` (the one seam to the deploy:
 the deploy library, called in process) to a local server,
 `--golem-server`'s or a throwaway one it starts on free ports and
-stops, and sends each request to the router.
-Checked by `scripts/cli-local.mjs` (CLI-GL1 to GL5, with stand-ins for
-the server, the generator and the deploy), `scripts/cli-init.mjs`
+stops, and sends each request to the router. It deploys only a build
+the server does not run (ticket 558, decision 1401): `revisionOf`
+hashes the files the build is made from into the deployment's version
+label (`version:` in the generated `golem.yaml`), and `deployedLocal`
+reads the label of the server's current deployment from Golem's REST
+API (`deploymentVersion`, deploy.mjs's `currentVersion`); the same
+label deploys nothing, and another, none, one not read or a throwaway
+server deploys, the note saying which.
+Checked by `scripts/cli-local.mjs` (CLI-GL1 to GL6, with stand-ins for
+the server, the generator and the deploy; GL6's mutants always-deploy
+and never-deploy are `scripts/local-deploy-mutants.mjs`'s),
+`scripts/cli-init.mjs`
 (CLI-INIT-GL4: the standalone component built with `golem build`) and,
-on a server, `scripts/cli-local-golem.mjs` (CLI-GLS1 to GLS3 with
+on a server, `scripts/cli-local-golem.mjs` (CLI-GLS1 to GLS3 and GLS5 with
 `--golem-server`, in the deploy part on its run's server; CLI-GLS4, a
 throwaway server, when the script is run alone). It says each command
 as it starts and ends, with its time, so a run stopped for silence

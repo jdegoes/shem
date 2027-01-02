@@ -11,6 +11,9 @@
 //               (criterion 11), and `shem restart <actor> <key> --url` restarts that actor's agent on the server,
 //               interrupted and resumed or a simulated crash: `"cut": false` for an idle one, its oplog recording no
 //               interruption, and `null` for a simulated crash, which Golem records nowhere (decision 708).
+//     CLI-GLS5  an unchanged app, deployed once, is not deployed again by a later command: the server's current
+//               deployment (its revision and label) and its count of deployments, as Golem reports them, unchanged
+//               across it; a changed app is deployed again, moving them, and serves its change (ticket 558).
 //   alone (no server running): each command starts its own throwaway server.
 //     CLI-GLS4  `shem call --provider golem-local` without --golem-server says nothing is kept, and answers
 //               (criterion 10's note, on a server it started and stopped).
@@ -23,13 +26,14 @@
 // each under the deploy part's load, were stopped as hung after 4 minutes of silence while every one was answered.)
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 // (from the core's build, whose command line has its dependencies: this package's copy of shem does not)
 import { outputSchema } from "../../shem/dist/src/shem/cli/outputs.js"
 import { assertOutput } from "../../shem/dist/test/properties/output-check.js"
+import { deployments } from "../deploy.mjs"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const core = join(root, "..", "shem", "bin", "shem.mjs")
@@ -63,8 +67,9 @@ const npm = async (...args) => {
 }
 const same = (ls) => ls.map((l) => l.replace(/create:[0-9a-f-]{36}/g, "create:K").replace(/"handle":"[^"]*"/g, "\"handle\":\"H\""))
 const MEMORY_NOTE = /^shem: note: this application is on ShemProvider\.memory/
-// (the launcher's own notes: the deploy said, and, without --golem-server, that nothing is kept)
-const LAUNCHER_NOTE = /^shem: note: golem-local (deployed |without --golem-server )/
+// (the launcher's own notes: the deploy said, or that the server already runs this build, ticket 558, and, without
+// --golem-server, that nothing is kept)
+const LAUNCHER_NOTE = /^shem: note: golem-local(: \S+ already runs | deployed | without --golem-server )/
 let failed = false
 const check = async (name, f) => {
   try { await f(); console.log(`ok - ${name}`) }
@@ -128,6 +133,44 @@ if (harness) {
       assert.deepEqual(await shem(["call", "counter", key, "next", "--url", info.url]), { code: 0, out: ["7"], err: [] }, "its state kept over both")
     } finally { child.kill("SIGTERM") }
     assert.equal(await ended, 0, `serve stops: exit 0 (${said})`)
+  })
+  await check("CLI-GLS5 golem-local (--golem-server) deploys an unchanged app once: a later command leaves the server's current deployment and its count of deployments as they were; a changed app is deployed again, moving them, and serves its change (ticket 558)", async () => {
+    const DEPLOYED = /^shem: note: golem-local deployed agents-local:main at (shem-local-[0-9a-f]{16}) to \S+ in ([0-9.]+) s \((.*)\)$/
+    // (what the server reports of the app's environment, read from Golem's REST API: the current deployment's revision
+    // and label, and how many deployments it keeps; judged, not the command's time, which load moves)
+    const manifest = join(app, ".shem", "local", "golem", "golem.yaml")
+    const onServer = async () => {
+      const r = await deployments({ args: ["-A", manifest, "-L"], cwd: dirname(manifest), env: { ...process.env, GOLEM_BUILTIN_LOCAL_URL: server, SHEM_GOLEM_API_URL: process.env.SHEM_GOLEM_API_URL ?? server } })
+      return { current: r.current, label: r.deployments.find((d) => d.revision === r.current)?.version ?? null, count: r.deployments.length }
+    }
+    const before = await onServer()
+    const t0 = Date.now()
+    const again = await shem(["call", "fn/greet", "name=Ada", ...on])
+    const took = (Date.now() - t0) / 1000
+    assert.deepEqual([again.code, again.out], [0, ['"Hello, Ada!"']], again.err.join("\n"))
+    const after = await onServer()
+    assert.deepEqual(after, before, "an unchanged app the server already runs was deployed again (the server's deployments moved)")
+    assert.deepEqual(again.err.filter((l) => DEPLOYED.test(l)), [], "an unchanged app the server already runs was deployed again")
+    const kept = again.err.map((l) => /^shem: note: golem-local: \S+ already runs agents-local:main at this revision \((shem-local-[0-9a-f]{16})\)/.exec(l)?.[1]).find((v) => v !== undefined)
+    assert.ok(kept !== undefined, `no note that the server runs this build: ${again.err.join(" | ")}`)
+    assert.equal(before.label, kept, "the label Golem reports for the current deployment is the build's revision")
+    // (the app changed: its greeting, built again)
+    const source = join(app, "src", "implementations.ts")
+    const text = readFileSync(source, "utf8")
+    assert.ok(text.includes("Hello, "), "the app's greeting")
+    writeFileSync(source, text.replace("Hello, ", "Hi, "))
+    await npm("run", "build")
+    const changed = await shem(["call", "fn/greet", "name=Ada", ...on])
+    assert.deepEqual([changed.code, changed.out], [0, ['"Hi, Ada!"']], `a changed app was not deployed, or serves the old one: ${changed.err.join(" | ")}`)
+    const m = changed.err.map((l) => DEPLOYED.exec(l)).find((x) => x !== null)
+    assert.ok(m !== undefined, `a changed app was not deployed: ${changed.err.join(" | ")}`)
+    assert.notEqual(m[1], kept, "the changed app's revision")
+    assert.equal(m[3], `the server ran ${kept}`, "deployed because the server ran the earlier revision")
+    const moved = await onServer()
+    assert.ok(moved.current !== before.current && moved.count === before.count + 1 && moved.label === m[1],
+      `a changed app's deploy did not move the server's deployments: before ${JSON.stringify(before)}, after ${JSON.stringify(moved)}, its label ${m[1]}`)
+    // (the times, said, not judged)
+    console.log(`# CLI-GLS5: unchanged command ${took.toFixed(1)} s; the changed app's deploy ${m[2]} s; deployments ${JSON.stringify(before)} then ${JSON.stringify(moved)}`)
   })
 } else {
   await check("CLI-GLS4 shem call --provider golem-local without --golem-server starts a throwaway server, says nothing is kept, answers, and leaves no server behind (criterion 10)", async () => {

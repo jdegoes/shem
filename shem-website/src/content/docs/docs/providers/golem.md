@@ -82,8 +82,23 @@ Shem's Golem deploy and sends each request to the router. With
 `--golem-server` the running server keeps its agents between commands;
 without it a throwaway server is started on free ports for the command
 and stopped after it, keeping nothing. Building and deploying take tens
-of seconds or more, so `shem serve --provider golem-local` is the way to
-make many calls. See the
+of seconds or more, so a command deploys only a build the server does
+not run already: each build's hash is its deployment's version label
+(`shem-local-<hex>`), and when Golem reports that label for the
+server's current deployment, nothing is deployed:
+
+```sh
+shem call fn/greet name=Ada --provider golem-local \
+  --golem-server http://localhost:9881
+# shem: note: golem-local: http://localhost:9881 already runs
+#   my-app-local:main at this revision (shem-local-...), so it is not
+#   deployed again
+# "Hello, Ada!"
+```
+
+A changed module, another label, is deployed again, and so is a build
+whose label cannot be read, the note saying why. `shem serve --provider
+golem-local` still pays the start once for many calls. See the
 [command line](/docs/guides/cli/#choosing-the-provider---provider).
 
 ## How Shem maps onto Golem
