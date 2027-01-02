@@ -3,7 +3,7 @@
 // and reads what each failed case kept there: the case that times out while its walk closes, its trace in its folder
 // (572); the case of two walks, each walk's trace and screenshot (588).
 import { afterAll, beforeAll, describe, it } from "vitest"
-import { type Servers, startServers, startWalk } from "./walk.ts"
+import { PLANT_TWO_WALKS_MS, type Servers, startServers, startWalk } from "./walk.ts"
 
 describe.runIf(process.env.SHEM_CONSOLE_PLANT_ARTIFACTS === "1")("failed cases' artifacts (planted)", () => {
   let servers: Servers
@@ -20,5 +20,5 @@ describe.runIf(process.env.SHEM_CONSOLE_PLANT_ARTIFACTS === "1")("failed cases' 
   it("a case of two walks", async () => {
     for (let n = 0; n < 2; n++) { const walk = await startWalk({ servers }); await walk.close() }
     throw new Error("the case fails after both walks closed")
-  }, 60_000)
+  }, PLANT_TWO_WALKS_MS)
 })

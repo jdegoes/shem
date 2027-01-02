@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, assert, beforeAll, describe, it } from "vitest"
 import { PACKAGE } from "../../fixture/shem-dev.ts"
-import { overflowOf, type Servers, startServers, startWalk } from "./walk.ts"
+import { overflowOf, PLANT_TWO_WALKS_MS, type Servers, startServers, startWalk } from "./walk.ts"
 
 let servers: Servers
 beforeAll(async () => { servers = await startServers() }, 120_000)
@@ -108,15 +108,24 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
     const dir = mkdtempSync(join(tmpdir(), "walk-artifacts-"))
     try {
       const run = spawnSync(process.execPath, [join(PACKAGE, "node_modules", "vitest", "vitest.mjs"), "run", "--project", "web", "test/system/web/artifacts-plant.walk.ts"], {
-        cwd: PACKAGE, encoding: "utf8", timeout: 150_000,
+        cwd: PACKAGE, encoding: "utf8", timeout: 120_000 + 10_000 + PLANT_TWO_WALKS_MS + 30_000,
         env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", SHEM_CONSOLE_PLANT_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS: "1", SHEM_CONSOLE_WALK_ARTIFACTS_DIR: dir, SHEM_CONSOLE_WALK_TRACE: "all" }
       })
       const out = `${run.stdout}\n${run.stderr}`
       assert.strictEqual(run.status, 1, `the plant's two cases fail, by design:\n${out.slice(-3000)}`)
       // (the exit is the plants' own: its two cases failed, and nothing else ran or failed)
       assert.match(out, /Tests\s+2 failed \(2\)/, `the child ran the two planted cases and both failed:\n${out.slice(-3000)}`)
-      for (const name of ["a case that times out while its walk closes", "a case of two walks"])
-        assert.match(out, new RegExp(`FAIL .*artifacts-plant\\.walk\\.ts > .* > ${name}`), `${name}: failed`)
+      // (ticket 615: why each planted case failed, not only that it did: the first by its own 10 s bound, the second by
+      //  its own throw. The child's words for each, and its walks' lines, are printed, so a run's log shows the cause)
+      const why = (name: string) => {
+        const lines = out.split("\n"), at = lines.findIndex((l) => new RegExp(`FAIL .*artifacts-plant\\.walk\\.ts > .* > ${name}`).test(l))
+        return at < 0 ? undefined : lines.slice(at + 1).find((l) => l.trim() !== "")?.trim()
+      }
+      const closingWhy = why("a case that times out while its walk closes"), twoWhy = why("a case of two walks")
+      console.log(`[artifacts plant] the timed-out case: ${closingWhy}; the case of two walks: ${twoWhy}\n${out.split("\n").filter((l) => l.startsWith("[walk]")).join("\n")}`)
+      assert.match(closingWhy ?? "", /Test timed out in 10000ms/, `the timed-out case failed by its own 10 s bound:\n${out.slice(-3000)}`)
+      assert.notMatch(twoWhy ?? "", /timed out/, `the case of two walks ran past its ${PLANT_TWO_WALKS_MS} ms bound (PLANT_TWO_WALKS_MS), so its files say nothing of 588: ${twoWhy}`)
+      assert.match(twoWhy ?? "", /the case fails after both walks closed/, `the case of two walks failed by its own throw, after both walks closed:\n${out.slice(-3000)}`)
       assert.notMatch(out, /ENOENT/, "no failure handler throws on its own bookkeeping")
       const names = readdirSync(dir).sort()
       assert.deepStrictEqual(names.filter((n) => n.includes(".pending-")), [], `left pending: ${names.join(", ")}`)
@@ -126,7 +135,7 @@ ${whenDrawn(`() => { if (localStorage.getItem("planted-dead") === "1") (${add})(
       assert.include(readdirSync(join(dir, timedOut)), "trace.zip", "#572: the timed-out case's trace is in its folder")
       assert.deepStrictEqual(readdirSync(join(dir, two)).sort(), ["failed-2.png", "failed.png", "trace-2.zip", "trace.zip"], "#588: both walks' files")
     } finally { rmSync(dir, { recursive: true, force: true }) }
-  }, 180_000)
+  }, 120_000 + 10_000 + PLANT_TWO_WALKS_MS + 60_000)
 
   // (#589: a control that changes nothing in 400 ms gets a second look before it is dead. Each plant draws its
   //  controls as the console first draws, so a fresh load draws them too, and the probe clicks them there)

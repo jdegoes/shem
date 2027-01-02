@@ -159,6 +159,12 @@ export const SECOND_LOOK_MS = 10_000
  *  ticks, and a fifth of the click window, so a second look costs about 2 s more than its click. A self-change with a
  *  longer lull (the age reads "just now" for 5 s) is not waited out: its region is marked (SELF_CHANGING). */
 export const QUIET_WATCH_MS = 2_000
+/** The artifacts plant's two-walk case's bound (ticket 615, artifacts-plant.walk.ts): two startWalk and close pairs on
+ *  the slowest runner. A stated margin until ticket 591's factor lands: 180 s, 36x the two walks locally (about 5 s
+ *  with their traces, at background priority), against the Intel runner's roughly 5x (ticket 591) and up to 20x
+ *  (ticket 589's Problem); it was 60 s, 12x.
+ *  `$SHEM_CONSOLE_PLANT_TWO_WALKS_MS` sets it: a seam for the parent case's reading of a timeout there. */
+export const PLANT_TWO_WALKS_MS = Number(process.env.SHEM_CONSOLE_PLANT_TWO_WALKS_MS ?? "") || 180_000
 const AXE_MS = WAIT_MS
 
 /** Where the page is, for a stuck step's message: its address, what holds it busy, and the focus. Bounded too, as
