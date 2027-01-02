@@ -165,7 +165,7 @@ export const W_MAX = 15_000
 /** A sample of the lock: held (`busy`), its probe commit's latency and hold if it made one, and its weight `w`, the
  *  length of the slot it was taken in (none: 1, equal slots), so that slots of unequal length (`probe`, densified
  *  while too sparse) still give an unbiased occupancy. */
-export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number; readonly w?: number }
+export interface Sample { readonly latency?: number; readonly hold?: number; readonly busy: number; readonly w?: number; readonly r?: number }
 /** One of the probe's commits, as it asked for the lock: when it began asking and when it took it (epoch ms), the most
  *  its retry timers fired past the delay each asked for (the scheduler's lag), and its longest refused ask (ms). */
 export interface Flight { readonly asked: number; readonly took: number; readonly began: number; readonly lateBy: number; readonly refused: number }
@@ -218,7 +218,12 @@ export const derive = (samples: ReadonlyArray<Sample>, inFlight: number, rate?: 
   // however long each slot was; its variance is the binomial's over the effective number of samples, (Σw)² / Σw², which
   // is n itself when every slot is as long, ticket 313)
   const weight = samples.reduce((a, s) => a + (s.w ?? 1), 0)
-  const held = samples.reduce((a, s) => a + s.busy * (s.w ?? 1), 0)
+  // (and the probe's own holds are the lock held, as any writer's: a runner's commit waits on them as on the others'.
+  // A sample the probe commits on makes its own hold after it, in the rest of its slot, where no sample of that slot
+  // can fall: that time is the lock held and known exactly, so it is counted as it was held, `r` ms a commit,
+  // ticket 596. Uncounted, ρ read low by about the flights begun on a free sample times half a slot each: at GD2's
+  // 40% and the probe's own commits held 60 ms by disk load, z −3 by order, GD11)
+  const held = samples.reduce((a, s) => a + s.busy * (s.w ?? 1) + (s.r ?? 0), 0)
   const effective = n === 0 ? 0 : weight * weight / samples.reduce((a, s) => a + (s.w ?? 1) ** 2, 0)
   const rho = n === 0 ? 0 : held / weight
   const own = made.length === 0 ? 0 : made.reduce((a, s) => a + s.hold!, 0) / made.length
@@ -380,7 +385,7 @@ export const PROBE_SHARE = 0.1
  * \`synchronous\` is its connection's, \`full\` as the runners' are (decision 479): \`off\` only for a check of its steering
  * on a file no runner writes, whose own commits should not wait on the disk (GD8, ticket 457).
  */
-export const probe = (sqlite: string, slot = 200, early = 3, densify = true, synchronous: "full" | "off" = "full") => {
+export const probe = (sqlite: string, slot = 200, early = 3, densify = true, synchronous: "full" | "off" = "full", commitHold = 0) => {
   // (a densifying probe starts at its floor, its spin over its share: its cost is bounded by its share whatever its
   // slot, and samples at \`slot\` before densifying weigh up to \`slot / floor\` floor ones, shrinking the effective
   // number; r313d, load 10 to 13: ticket27 gave no verdict 3 of 3, slots down to 30 ms)
@@ -434,7 +439,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     //   timers of its own, the asks bunched at its wakeups, 110 in the 0.25 ms after a hold's start against 15 to 20
     //   in others, and as many just before its end, so ρ read high, z +0.8 over 20 runs, GD6. A sample whose timer
     //   fired more than LATE ms past its time, early as it was set, is not counted.)
-    let inFlight = false, flightStart = -Infinity, flightEnd = -Infinity, lastHeld = -Infinity, took = -Infinity, won = -Infinity
+    let flightSlotEnd = -Infinity, inFlight = false, flightStart = -Infinity, flightEnd = -Infinity, lastHeld = -Infinity, took = -Infinity, won = -Infinity
     // (samples whose timer fired late while the probe asked, decided once it has the lock: held up to its last ask
     // that found the lock held, not known after)
     const asking = []
@@ -467,9 +472,9 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
         // them uniform, the aliasing ticket 313 guards against, ticket 457; a densifying probe's child says nothing
         // more than before)
         ${densify ? "" : `if (onTime) process.stdout.write("o " + (due - edge) / w + "\\n")`}
-        if (inFlight && due >= flightStart) { if (!onTime) asking.push([due, w]); else process.stdout.write(take() ? "k " + w + "\\n" : "b " + w + "\\n") }
+        if (inFlight && due >= flightStart) { if (!onTime) asking.push([due, w]); else process.stdout.write(take(edge + w) ? "k " + w + "\\n" : "b " + w + "\\n") }
         else if (due >= flightStart && due <= flightEnd) held(due, w)
-        else if (onTime) { flightW = w; once() }
+        else if (onTime) { flightW = w; flightSlotEnd = edge + w; once() }
         else process.stdout.write("l\\n")
         edge += w
         w = cur
@@ -481,7 +486,9 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     }
     // (one ask for the lock: taken, the probe's commit made, or held)
     let asked = 0, busy = 0, flight = 0, lateBy = 0, refused = 0
-    const take = () => {
+    // (\`slotEnd\`: the end of the slot of the sample this take answers, a sample's own ask or its flight's first: the
+    // probe's own hold before it is after that sample, where no sample of its slot falls, said as \`r\`, ticket 596)
+    const take = (slotEnd) => {
       const begun = performance.now()
       try { db.exec("begin immediate") } catch (e) {
         if (!isBusy(e)) throw e
@@ -493,14 +500,15 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
       }
       took = performance.now(); won = begun
       if (busy) { said = 0; say("0") }
-      put.run(Date.now()); db.exec("commit")
+      // (\`commitHold\`: the probe's own commit held that long, by order, as disk load holds it: GD11, ticket 596)
+      put.run(Date.now()); ${commitHold > 0 ? `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${commitHold}); ` : ""}db.exec("commit")
       const end = performance.now()
       inFlight = false
       flightEnd = end
       for (const [due, dw] of asking.splice(0)) held(due, dw)
       // (and, for a check of its asking, test/gates-derive.ts GD3: when it asked and took the lock (epoch ms), its retry
       // timers' latest lateness past the delay each asked for, and its longest refused ask)
-      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + " " + flightW + " " + EARLY + " " + (performance.timeOrigin + won) + "\\n")
+      process.stdout.write("e " + (end - asked) + " " + (end - took) + " " + busy + " " + (performance.timeOrigin + asked) + " " + (performance.timeOrigin + took) + " " + lateBy + " " + refused + " " + flightW + " " + EARLY + " " + (performance.timeOrigin + won) + " " + Math.max(0, Math.min(end, slotEnd) - took) + "\\n")
       return true
     }
     const once = () => {
@@ -517,7 +525,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
       // (asked again every ${ASK_EVERY} ms until taken, by this flight's asks or a sample's; each timer's lateness past
       // the delay it asked for measured)
       const after = (ms, f) => { const set = performance.now(); setTimeout(() => { lateBy = Math.max(lateBy, performance.now() - set - ms); f() }, ms) }
-      const attempt = () => { if (mine === flight && inFlight && !take()) after(${ASK_EVERY}, attempt) }
+      const attempt = () => { if (mine === flight && inFlight && !take(flightSlotEnd)) after(${ASK_EVERY}, attempt) }
       attempt()
     }
     next()`], { stdio: ["pipe", "pipe", "inherit"] })
@@ -540,10 +548,10 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
       else if (l.startsWith("b ")) probes.push({ busy: 1, w: Number(l.slice(2)) })
       else if (l.startsWith("k ")) probes.push({ busy: 0, w: Number(l.slice(2)) })
       else if (l.startsWith("e ")) {
-        const [ms, hold, busy, asked, took, lateBy, refused, w, early, began] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number, number]
+        const [ms, hold, busy, asked, took, lateBy, refused, w, early, began, r] = l.slice(2).split(" ").map(Number) as [number, number, number, number, number, number, number, number, number, number, number]
         spin = early
         samples.push(ms); worst = Math.max(worst, ms); since = undefined
-        if (!starved) probes.push({ latency: ms, hold, busy, w })
+        if (!starved) probes.push({ latency: ms, hold, busy, w, r })
         flights.push({ asked, took, began, lateBy, refused })
       }
     }

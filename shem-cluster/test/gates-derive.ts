@@ -48,6 +48,13 @@
  *   gap fail no probe that took the lock in each 13 ms gap; asks that skip the gap they could not miss are each late.
  *   Before, the run's longest ask was added to every commit's bound, and under load (0 of 47 judged, ρ 0.85) GD3
  *   judged no commit and failed its control.
+ * - GD11 GD2's file with the probe's own commits held 60 ms each, as disk load holds them, by order (ticket 596): ρ is
+ *   the fraction of the window the lock was held, by the other and by the probe itself, within 4 binomial σ. The
+ *   probe's own holds contend with a runner's commits as any writer's do, so ρ means them too; the hold a probe's
+ *   commit makes after the sample it answers, in that sample's slot, where none of the slot's samples falls, is counted
+ *   as held (`r`). Uncounted, ρ read 0.04 to 0.09 low, z −1.6 to −4.3 in 12 s runs at 50 ms slots; here its 20 s at
+ *   25 ms slots put that at about 6σ. GD8's setup (its holder's holds and duty) is said as a harness error when unmet,
+ *   no verdict, never as GD8 failing.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
  */
@@ -69,8 +76,17 @@ const check = async (name: string, body: Effect.Effect<string, unknown>) => {
   if (only !== undefined && only !== "" && !name.startsWith(`${only} `)) return
   const exit = await Effect.runPromise(Effect.exit(Effect.timeout(body, "60 seconds")))
   if (Exit.isSuccess(exit)) console.log(`ok - ${name} (${exit.value})`)
-  else { failed = true; console.log(`not ok - ${name}\n  ${String(exit.cause).split("\n").slice(0, 12).join("\n  ")}`) }
+  else {
+    failed = true
+    const text = String(exit.cause), unmet = /harness error: setup not met: [^\n]*/.exec(text)
+    if (unmet !== null) console.log(`not ok - ${name}: HARNESS ERROR, no verdict: ${unmet[0].slice("harness error: ".length)}`)
+    else console.log(`not ok - ${name}\n  ${text.split("\n").slice(0, 12).join("\n  ")}`)
+  }
 }
+/** A check's setup, not what it judges: unmet, the check gives no verdict and says so by name (ticket 596). */
+const setup = (met: boolean, why: string) => { if (!met) throw new Error(`harness error: setup not met: ${why}`) }
+/** The held fraction of holds said, over their own span (epoch ms pairs): the holder's duty as it reports it. */
+const duty = (holds: ReadonlyArray<readonly [number, number]>) => holds.length < 2 ? 0 : holds.reduce((a, [x, y]) => a + (y - x), 0) / (holds[holds.length - 1]![1] - holds[0]![0])
 
 await check("GD1 the gate's per-commit bound is the lock's expected wait, from its occupancy, service time and the wait measured, not the worst probe's; at the lease it says the storage saturated", Effect.sync(() => {
   // (one probe waited 85 s, a hundred others 10 ms each, the lock free when they asked)
@@ -136,7 +152,16 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   assert.ok(held > 0.1 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off (${gauge.state()})`)
   assert.ok(!gauge.saturated(), `the storage read as saturated: ${gauge.state()}`)
-  assert.ok(gauge.worst() < 1000, `the bound was ${Math.round(gauge.worst())} ms`)
+  // (the bound, E = h / (1 − ρ) with h = ρ × the time per commit, against what the holder's account implies: the same
+  // E at the held fraction's 4σ band, so a ρ within its σ gives a bound within it. A fixed 1 s failed a correct probe
+  // under disk load, E 1.3 to 1.9 s at ρ 0.86, once ρ counted the probe's own holds, ticket 596; the probe's measured
+  // wait, which `derive` also takes the bound from, is under the band's top on this file. The estimate, E, not
+  // `worst()`, which is also the commit in flight as it is read: an estimate is checked against an estimate, and one
+  // read with a commit 72 ms in flight, E 38 ms, went over a top of 61 ms)
+  const perCommitNow = gauge.perCommit()
+  const bound = (r: number) => r >= 1 ? Infinity : r * perCommitNow / (1 - r)
+  const top = Math.min(W_MAX, bound(Math.min(0.999, held + 4 * sigma)))
+  assert.ok(gauge.expected() <= top, `the bound, E, was ${Math.round(gauge.expected())} ms, over the ${Math.round(top)} ms the holder's account gives at the top of the held fraction's 4σ band (held ${held.toFixed(3)}, ${perCommitNow.toFixed(1)} ms a commit; ${gauge.state()})`)
   // (the holds the file serves, the other's 60 ms among the probe's own of under a millisecond: about 18 ms a commit,
   // not the probe's own hold, which stood for the runners' and under load was a third of theirs. h is ρ times the
   // time per commit, so it is checked as ρ is: against the held fraction times the time per commit, within the same
@@ -145,6 +170,44 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
   assert.ok(Math.abs(h - held * perCommit) <= 4 * sigma * perCommit + 0.5, `the service time read ${h.toFixed(1)} ms, not the file's holds, ${(held * perCommit).toFixed(1)} ms a commit (${gauge.state()})`)
   // (the probe's summary first: what comes before its first ": " is the check's name, test-all.mjs)
   return `${gauge.summary()}; held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, ${gauge.late()} not counted (state not known)`
+}).pipe(Effect.scoped))
+
+await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as disk load holds them, the probe's ρ is the fraction of the time the lock was held, the probe's own holds with the other's, within 4 binomial σ", Effect.gen(function* () {
+  const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
+  const file = join(dir, "own.db")
+  { const db = new DatabaseSync(file); db.exec("pragma journal_mode = wal"); db.exec("create table w (x)"); db.close() }
+  // (GD2's holder: 60 ms held in every 150, each hold said, epoch ms)
+  const holder = yield* Effect.acquireRelease(Effect.sync(() => spawn(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite")
+    const db = new DatabaseSync(${JSON.stringify(file)}); db.exec("pragma busy_timeout = 600000")
+    const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    console.log("on")
+    const at = () => performance.timeOrigin + performance.now()
+    for (;;) { db.exec("begin immediate"); const a = at(); db.exec("insert into w values (1)"); wait(60); db.exec("commit"); console.log(a + " " + at()); wait(90) }`], { stdio: ["ignore", "pipe", "inherit"] })),
+    (p) => Effect.sync(() => { p.kill("SIGKILL") }))
+  const holds: Array<readonly [number, number]> = []
+  let pending = ""
+  yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
+  holder.stdout!.on("data", (d: Buffer) => {
+    const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
+    for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
+  })
+  const from = performance.timeOrigin + performance.now()
+  // (fixed slots of 25 ms, for 20 s: about 800 samples, σ about 0.012 near ρ 0.85, and the probe's own commits held
+  // 60 ms each, by order: longer than a slot, so each hold it makes after the sample it answers fills the rest of that
+  // sample's slot, which its samples cannot see)
+  const gauge = probe(file, 25, 3, false, "full", 60)
+  yield* Effect.sleep("20 seconds")
+  const rho = gauge.rho(), n = gauge.n()
+  const to = performance.timeOrigin + performance.now()
+  // (the fraction of the window the lock was held, as GD2 reads it: the other's holds said, and the probe's own)
+  const other = holds.reduce((a, [x, y]) => a + Math.max(0, Math.min(y, to) - Math.max(x, from)), 0)
+  const held = (other + gauge.ownHeld()) / (to - from)
+  const sigma = Math.sqrt(held * (1 - held) / n)
+  assert.ok(n >= 400, `the probe took ${n} samples in 20 s`)
+  assert.ok(held > 0.5 && held < 0.97, `the file was held ${held.toFixed(3)} of the time`)
+  assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, the probe's own commits held 60 ms each, the probe measured ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off (${gauge.state()})`)
+  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ; ${gauge.late()} not counted`
 }).pipe(Effect.scoped))
 
 await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: each commit takes it in the first gap long enough for its asks, as late as its timers fired", Effect.gen(function* () {
@@ -385,6 +448,14 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
     const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
     for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
   })
+  // (the holder proves its setup before the probe starts: it has said 10 holds, a second of its cycle, and held the
+  // file about 0.8 of their span, so a holder not yet running (GD8 under load, ticket 596: 0 holds said by the
+  // verdict at 2 s) or not keeping its duty gives no verdict, said as a harness error, never a probe judged on a file
+  // the holder did not hold. The wait is a guard on a process starting, not a window of the check)
+  const proved = yield* until(() => holds.length >= 10, () => 30_000)
+  setup(proved.done, `GD8's holder said ${holds.length} holds in 30 s, not the 10 it proves its duty by before the probe starts`)
+  const d0 = duty(holds)
+  setup(d0 > 0.7 && d0 < 0.9, `GD8's holder held the file ${d0.toFixed(3)} of its first ${holds.length} holds' span, not about 0.8, before the probe starts`)
   // (the slots it is kept under, and judged against: 1 s, so its floor, its own cost over its share, stays under half
   // of them under load: 119 ms of 200 ms slots at l313's rows, 2026-12-31, and a floor of 410 ms, h 41 ms, in r313f
   // run 3; at 200 ms the check could not apply there, and failed on its precondition)
@@ -454,7 +525,7 @@ await check("GD8 a densifying probe starts at its own cost over its share, and o
   const rho = gauge.rho()
   const w = gauge.weights(), eff = w.sum * w.sum / w.sq
   const sigma = Math.sqrt(held * (1 - held) / eff)
-  assert.ok(held > 0.7 && held < 0.9, `the other held the file ${held.toFixed(3)} of the time, not about 0.8 (${holds.length} holds said, ρ ${rho.toFixed(2)}, ${Math.round(took)} ms)`)
+  setup(held > 0.7 && held < 0.9, `GD8's holder held the file ${held.toFixed(3)} of the probe's window, not about 0.8 (${holds.length} holds said, ρ ${rho.toFixed(2)}, ${Math.round(took)} ms)`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time the probe measured ρ ${rho.toFixed(2)} over ${Math.round(eff)} effective samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
   return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} (${((rho - held) / sigma).toFixed(1)} σ), ${gauge.n()} samples (${Math.round(w.sum * w.sum / w.sq)} effective), ${n0} needed at ρ ${rho0.toFixed(2)}, a verdict in ${Math.round(took)} ms of its slots' ${Math.round(deadline)} ms; ${gauge.own()}`
 }).pipe(Effect.scoped))

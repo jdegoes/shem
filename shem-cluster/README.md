@@ -892,7 +892,22 @@ over the slot (stratified sampling), on a clock of its own. So the
 fraction of samples finding the lock held is an unbiased estimate of
 its occupancy over the probe's slots, whatever the holders' rhythm,
 with a variance at most simple random sampling's. The occupancy is
-every holder's, the probe's own commits included. A sample is the
+every holder's, the probe's own commits included: a runner's commit
+waits on the probe's holds as on any writer's, so ρ means them too.
+The probe commits on the sample that finds the lock free, so the hold
+it makes after that sample, in the rest of the sample's slot, is where
+none of that slot's samples can fall. That time is the lock held,
+known exactly, and ρ counts it as held, `r` ms a commit (ticket 596,
+decision 1408). Uncounted, ρ read low by about the flights begun on a
+free sample times half a slot each: with the probe's commits held
+60 ms, as disk load holds them, 0.04 to 0.09 low, z −1.6 to −4.3 (by
+order, GD11). Counted, it over-corrects: about +0.013 by order (z +0.8
+to +1.9) and +0.04 under disk load (GD2, z +1.5 to +2.5). Inferred,
+not proved by order: a writer that wanted the lock during the probe's
+hold is moved, not removed, and a later slot's sample counts it where
+it now is, while this slot's sample counted it where it would have
+been. Ticket 603 is the exact cure: samples that are pure asks, and
+the probe's commits on a schedule independent of them. A sample is the
 lock's state at its slot's time. One due during the probe's own
 commit, which stops its event loop, counts as held. Before, it fired
 just after that commit as an ask: a quarter of the asks in ticket 27
@@ -1048,7 +1063,17 @@ never measured the occupancy it compared against. GD6 holds the file
 for the middle half of each of the probe's slots, timed from the
 probe's own slot clock, and checks ρ the same way. A sampler at a fixed
 time in each slot reads 0.99 there on a file held half the time, and
-fails.
+fails. GD2's bound, E, is checked against what the holder's account
+implies: E at the top of the held fraction's 4σ band, from the file's
+time per commit. A fixed 1 s failed a correct probe under disk load,
+E 1.3 to 1.9 s at ρ 0.86. GD11 is GD2's file with the probe's own
+commits held 60 ms each, by order, and 20 s of 25 ms slots, so the
+bias `r` removes is about 6σ there (`own-hold-unsampled` in
+`test/gates-derive-mutants.mjs` leaves `r` out, and GD11 fails). GD8's
+holder proves its setup before the probe starts: 10 holds said and a
+duty of 0.7 to 0.9. A setup not met is a harness error by name, no
+verdict, not GD8 failing. Under load GD8 once judged a file its holder
+had not yet held (0 holds said at 2 s).
 GD3 holds a file 100 ms in every 110 and checks that each of the
 probe's commits takes the lock in the first gap its asks cannot miss:
 one still open 2 ms, plus the lateness its retry timers were measured
