@@ -65,10 +65,14 @@ none is fixed yet, by decision 1426. The ticket stays open as the list.
   and DR-12, in clock-405's planted-mutant runs. The one nearby live
   failure, `deploy-disconnect-prompt` (`evidence/final/`), is deploy-
   check's `PROMPT` bound (1,000 ms), not the `EXISTING` bound (1,500 ms)
-  listed here. No `deploy-existing-unheld`, rerun-once "nor within",
-  LS-6, old-agents, router-checks, cancel, DG7, DG10, http-receipts,
-  pool-inbox-deleted, timers-pending or input-read-failed failure was
-  found.
+  listed here. Open ticket 129 holds that bound's failures. The one in
+  `evidence/final/` (2026-12-13, audit 6's round 2) was on the flat
+  1,000 ms bound, before decision 681 made it the watch's gap in force
+  plus `PROMPT` plus the lag. 628's census has no line for it: it is a
+  bound on measured times, not a timer site. No
+  `deploy-existing-unheld`, rerun-once "nor within", LS-6, old-agents,
+  router-checks, cancel, DG7, DG10, http-receipts, pool-inbox-deleted,
+  timers-pending or input-read-failed failure was found.
 
 When one fails, it gets its part here, as the plan says, judged by its
 agents' progress or as a bound net of creation (ticket 494).
