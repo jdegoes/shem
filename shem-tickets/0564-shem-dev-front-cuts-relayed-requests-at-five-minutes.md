@@ -1,15 +1,15 @@
 ---
 id: 564
 title: "shem dev: its front cuts a relayed stream or slow answer after five minutes"
-state: open
+state: closed
 kind: bug
 area: [shem, cli]
-assignee: main-18
+assignee: agent-a19f
 created: 2027-01-01
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1185]
+resolution: fixed
+closed_by: agent-a19f
 ---
 
 ## Problem
@@ -52,3 +52,21 @@ today).
   main-18 through the coordinator. The console's walks run through
   `shem dev`, so ticket 559's fix alone doesn't keep their stream past
   five minutes until this lands.
+- 2027-01-01: closed (agent-a19f). The front relays through
+  `longFetch` (`internal/fetch.ts`, decision 1185), one undici `Agent`
+  with no header or body limit, shared with tickets 562 and 563. The
+  checks are in `test/long-fetch.ts`. Its seam,
+  `test/short-fetch-limits.mjs`, shortens undici's global limits to
+  300 ms in `shem dev`'s process (`NODE_OPTIONS=--import`):
+  - LF3: a call answered 1200 ms late through the front is answered.
+  - LF4: `?events` on a quiet application outlives 1200 ms of quiet,
+    and the next call's delivery arrives on it.
+
+  Fail-first, with the relay on plain `fetch` as on main: the mutant
+  `front-plain-fetch` fails LF3 ("through the front, was cut"). A
+  one-off run of LF4 alone fails it too: "?events through the front
+  ended after a quiet 1200 ms: UND_ERR_SOCKET", kept at
+  `/Users/john/.tmp/agent-a19-logs/evidence/564-lf4-on-main-relay.txt`.
+  The front's swap and restart cases (cli-dev, cli-restart) pass. The
+  guide's and the website's `shem dev` sections say the front adds no
+  time limit.

@@ -2635,6 +2635,11 @@ and prints its idempotency key, as for any lost connection, and its work
 resumes under the new code, where a receipt `submit` printed attaches
 to its end.
 
+**No time limit.** The front adds none to what it relays. `?events` on
+a quiet application, a receiving call's stream, and an answer that
+takes many minutes each last as long as their client and the running
+version do. Node's `fetch` would otherwise cut each at 300 s.
+
 **When a reload fails.** A build that fails, or a module that does not
 load or is not `Cli.app`, leaves the previous code serving:
 

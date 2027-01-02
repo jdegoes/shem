@@ -19,6 +19,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { canonicalKey } from "../internal/actor.js"
 import { endStatus, unavailableEnd } from "../internal/end-status.js"
+import { longFetch } from "../internal/fetch.js"
 import { notStartedFields, Unavailable, type UnavailableKind } from "../internal/unavailable.js"
 import { firstLine, lineOf, shemTextOf } from "./errors.js"
 import { golemAgentId } from "./golem-agent.js"
@@ -281,7 +282,8 @@ export const front = (options: FrontOptions) => Effect.gen(function* () {
       // (the body teed until the version answers, so a request it refused can go to the next one whole)
       const [sent, spare] = body === null ? [null, null] : body.tee()
       try {
-        const response = await fetch(`${v.url}${at.pathname}${at.search}`, { method: request.method, headers, body: sent, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
+        // (with no time limit of Node's: a relayed stream or slow answer lasts as long as its client and the version, ticket 564)
+        const response = await longFetch(`${v.url}${at.pathname}${at.search}`, { method: request.method, headers, body: sent, duplex: "half", signal: request.signal, redirect: "manual" } as RequestInit)
         void spare?.cancel().catch(() => undefined)
         return response
       } catch (e) {

@@ -3999,7 +3999,11 @@ shem skill --path                              # the skill for coding agents' fo
   fresh only in a new process) behind dev's port, which stays the
   same, with the same `Host` check; the module is checked (it loads,
   and is `Cli.app`) before the running version stops, and requests
-  during the swap wait. A build or load that fails keeps the previous
+  during the swap wait. The front adds no time limit to what it relays
+  (ticket 564): `?events` on a quiet application, a receiving call's
+  stream and an answer that takes many minutes last as long as their
+  client and the version do. Node's `fetch` would cut each at 300 s.
+  A build or load that fails keeps the previous
   code serving (`shem: reload failed: <first line>; still serving the
   previous code`); a Layer that fails leaves none, every request
   answered 503, an `Unavailable` `NotStarted` (`ran: false`) naming the
