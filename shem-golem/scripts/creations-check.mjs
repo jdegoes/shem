@@ -14,7 +14,8 @@
 // Mutants (--mutants), each must fail: count-all (every creation counted as own), no-net (the bound never net),
 // since-last (the wait runs while any creation is answered, from the last one's end), sum-not-union (overlapping
 // creations summed), never-shows-waits (a wait with no own creation never over), say-any (every creation said), answer-fixed (`answerOwn` a
-// fixed race with its bound, as DR-10's wait was before ticket 566).
+// fixed race with its bound, as DR-10's wait was before ticket 566), signal-short (`ownSignal` aborting a third of its
+// bound after its own records stop, ticket 607).
 //   node scripts/creations-check.mjs [--mutants]
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -171,8 +172,11 @@ const check = async (src) => {
       // (signal-progress: the request's own records logged every 100 ms for 1.2 s hold a 300 ms signal all along; once
       // they stop, it aborts)
       {
+        // (judged from the last record written, not from 1.2 s: under load the 100 ms interval fires late and skips, so
+        // the last record can come well before 1.2 s, ticket 607)
         const p = fresh.ownSignal(300, own), t1 = Date.now()
-        const feed = setInterval(() => writeFileSync(log, instance(Date.now() - T0, Date.now() - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(Date.now() - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
+        let lastWrite = t1
+        const feed = setInterval(() => { lastWrite = Date.now(); writeFileSync(log, instance(lastWrite - T0, lastWrite - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(lastWrite - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }) }, 100)
         await new Promise((r) => setTimeout(r, 1_200))
         clearInterval(feed)
         const early = p.aborted
@@ -184,7 +188,7 @@ const check = async (src) => {
         clearTimeout(hang2)
         if (early) out.push(`signal-progress: aborted while its own records came every 100 ms (${p.reason?.message})`)
         else if (!later) out.push(`signal-progress: not aborted ${HANG / 1000} s after its own records stopped`)
-        else if (Date.now() - t1 < 1_200 + 300) out.push(`signal-progress: aborted ${Date.now() - t1} ms in, under 300 ms after its own records stopped`)
+        else if (Date.now() - lastWrite < 300) out.push(`signal-progress: aborted ${Date.now() - t1} ms in, ${Date.now() - lastWrite} ms after its last own record (${lastWrite - t1} ms in), under 300 ms`)
       }
       // (answer-progress, ticket 566: an answer 1.2 s in, its own agents logging every 100 ms meanwhile, is taken with a
       // 300 ms bound; with none of their records, none came, at the bound and not before)
@@ -229,6 +233,8 @@ const MUTANTS = {
   "progress-never-shows-waits": ["export const stalledAt = (bound, start, last, now) => now - Math.max(start, last) > bound",
     "export const stalledAt = (bound, start, last, now) => last !== -Infinity && now - Math.max(start, last) > bound"],
   "routers-unlearned": ["  if (byUri && agent !== undefined) routers.add(agent)\n", ""],
+  // (ticket 607's: a signal that aborts a third of its bound after its own records stop)
+  "signal-short": ["  const cancel = ownDeadline(bound, own, (said) =>\n    c.abort(", "  const cancel = ownDeadline(bound / 3, own, (said) =>\n    c.abort("],
   // (ticket 566's: the wait as DR-10's was, a fixed race with its bound)
   "answer-fixed": ["  const cancel = ownDeadline(bound, own, (said) => resolve({ status: 0, text: `no answer within ${bound} ms of the last progress of its own agents (${said})` }))",
     "  const t = setTimeout(() => resolve({ status: 0, text: `no answer within ${bound} ms` }), bound), cancel = () => clearTimeout(t)"],

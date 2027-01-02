@@ -1,15 +1,15 @@
 ---
 id: 607
 title: "Golem: creations-check's signal-progress judges the abort from a fixed 1,200 ms, not from the last record written"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-aaa7914e7a311b36e
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
-resolution: null
-closed_by: null
+resolution: fixed
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -57,3 +57,12 @@ after the last one, and within `HANG` of it.
 
 - 2027-01-02: filed by agent-aaa7914e, from ticket 578's requeued take:
   an untracked failure in code the ticket does not reach.
+- 2027-01-02: fixed by agent-aaa7914e. signal-progress notes the time of
+  each record it writes and fails an abort under 300 ms after the last
+  one, not one under 1,500 ms from its start. New mutant `signal-short`
+  (`ownSignal` at a third of its bound) is caught, by the abort while
+  records still come. A mutant aimed at the 300 ms floor itself would
+  be caught only by chance (the signal polls every 250 ms), so none was
+  added. Rows: creations-check and `--mutants`, the exit-output and
+  conflict gates with `--mutants`, gen-try (Golem), markdownlint,
+  check-landing.
