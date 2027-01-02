@@ -48,12 +48,13 @@
  *   gap fail no probe that took the lock in each 13 ms gap; asks that skip the gap they could not miss are each late.
  *   Before, the run's longest ask was added to every commit's bound, and under load (0 of 47 judged, ρ 0.85) GD3
  *   judged no commit and failed its control.
- * - GD11 GD2's file with the probe's own commits held 60 ms each, as disk load holds them, by order (ticket 596): ρ is
- *   the fraction of the window the lock was held, by the other and by the probe itself, within 4 binomial σ. The
- *   probe's own holds contend with a runner's commits as any writer's do, so ρ means them too; the hold a probe's
- *   commit makes after the sample it answers, in that sample's slot, where none of the slot's samples falls, is counted
- *   as held (`r`). Uncounted, ρ read 0.04 to 0.09 low, z −1.6 to −4.3 in 12 s runs at 50 ms slots; here its 20 s at
- *   25 ms slots put that at about 6σ. GD8's setup (its holder's holds and duty) is said as a harness error when unmet,
+ * - GD11 GD2's file with the probe's own commits held 60 ms each, as disk load holds them, by order (tickets 596 and
+ *   603): ρ is the fraction of the window the lock was held, by the other and by the probe itself, within 4 binomial
+ *   σ. The probe's own holds contend with a runner's commits as any writer's do, so ρ means them too, and its samples,
+ *   pure asks in a process of their own, find them where they are. Made on the samples, as before ticket 603, the
+ *   commits' holds after a sample, in the rest of its slot, were where none of the slot's samples fell: ρ read 0.04 to
+ *   0.09 low (z −1.6 to −4.3); counting them (`r`, ticket 596) read 0.013 high. Its 20 s at 25 ms slots put the first
+ *   at about 6σ. GD6 also checks that the probe's commits are not placed by its samples. GD8's setup (its holder's holds and duty) is said as a harness error when unmet,
  *   no verdict, never as GD8 failing.
  *
  * Prints `ok - <name>` or `not ok - <name>`; any failure exits non-zero.
@@ -193,9 +194,10 @@ await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as
     for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) holds.push([a!, b!]) }
   })
   const from = performance.timeOrigin + performance.now()
-  // (fixed slots of 25 ms, for 20 s: about 800 samples, σ about 0.012 near ρ 0.85, and the probe's own commits held
-  // 60 ms each, by order: longer than a slot, so each hold it makes after the sample it answers fills the rest of that
-  // sample's slot, which its samples cannot see)
+  // (fixed slots of 25 ms, for 20 s: about 800 samples, σ about 0.012, and the probe's own commits held 60 ms each, by
+  // order, longer than a slot. Before ticket 603 each was made on the sample that found the lock free, and its hold
+  // after that sample, in the rest of the slot, was where no sample of the slot fell: ρ read 0.04 to 0.09 low, and
+  // counted (`r`, ticket 596) 0.013 high. Made apart from the samples, the sampler finds them held where they are)
   const gauge = probe(file, 25, 3, false, "full", 60)
   yield* Effect.sleep("20 seconds")
   const rho = gauge.rho(), n = gauge.n()
@@ -205,9 +207,13 @@ await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as
   const held = (other + gauge.ownHeld()) / (to - from)
   const sigma = Math.sqrt(held * (1 - held) / n)
   assert.ok(n >= 400, `the probe took ${n} samples in 20 s`)
-  assert.ok(held > 0.5 && held < 0.97, `the file was held ${held.toFixed(3)} of the time`)
+  // (the other holds it 0.4 of the time; the probe's own holds, kept within its share, add a few hundredths, enough
+  // for ρ to be checked with them: their share is said, and at least 0.02, a commit a second)
+  const mine = gauge.ownHeld() / (to - from)
+  assert.ok(held > 0.3 && held < 0.97, `the file was held ${held.toFixed(3)} of the time`)
+  assert.ok(mine >= 0.02, `the probe's own commits held the file ${mine.toFixed(3)} of the time`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, the probe's own commits held 60 ms each, the probe measured ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off (${gauge.state()})`)
-  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ; ${gauge.late()} not counted`
+  return `held ${held.toFixed(3)}, the probe's own ${mine.toFixed(3)}, ρ ${rho.toFixed(3)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ; ${gauge.late()} not counted`
 }).pipe(Effect.scoped))
 
 await check("GD3 on a file another process holds 100 ms in every 110, the probe takes the lock in the next gap: each commit takes it in the first gap long enough for its asks, as late as its timers fired", Effect.gen(function* () {
@@ -236,8 +242,20 @@ await check("GD3 on a file another process holds 100 ms in every 110, the probe 
     const lines = (pending + d.toString()).split("\n"); pending = lines.pop()!
     for (const l of lines) { const [a, b] = l.split(" ").map(Number); if (Number.isFinite(a) && Number.isFinite(b)) gaps.push([a!, b!]) }
   })
-  const gauge = probe(file, 200, 3, false)   // (fixed slots: the estimator checked as such, ticket 313)
-  yield* Effect.sleep("10 seconds")
+  // (fixed slots: the estimator checked as such, ticket 313. The probe's commits, on the committer's own schedule, take
+  // the lock by their own asks alone; before ticket 603 a sample's ask could take it for a commit in flight, at the
+  // sample's time, and GD3 judged that ask as the commit's)
+  const gauge = probe(file, 200, 3, false)
+  // (until 10 commits are judged and the holder has left 20 gaps, judged by progress, not a window: the committer's
+  // slot keeps its holds within its share, about 1 s on this file held 0.9 of the time, longer as its holds grow, so
+  // 10 s gave 6 to 46 commits. It gives up once no commit has come for one of its slots and the lease)
+  let seen = 0, quiet = performance.now()
+  while (judgeGaps(gauge.flights(), gaps).judged < 10 || gaps.length < 20) {
+    const made = gauge.flights().length
+    if (made > seen) { seen = made; quiet = performance.now() }
+    if (performance.now() - quiet > gauge.flightSlot() + W_MAX) break
+    yield* Effect.sleep(100)
+  }
   const s = gauge.summary()
   // (each commit's bound, from what was measured of that commit rather than a fixed time: its asks begin at most
   // ASK_EVERY apart, plus its retry timers' latest lateness and its longest refused ask, R. A gap of the holder's that
@@ -250,7 +268,7 @@ await check("GD3 on a file another process holds 100 ms in every 110, the probe 
   const { judged, longest, late, ask } = judgeGaps(gauge.flights(), gaps)
   // (what is checked first, then the controls: a probe asking in the busy handler finds the lock held at no sample)
   assert.deepEqual(late, [], `${late.length} of ${judged} commits missed a gap they could not miss (${s})`)
-  assert.ok(gaps.length >= 20, `the control: the holder left ${gaps.length} gaps in 10 s`)
+  assert.ok(gaps.length >= 20, `the control: the holder left ${gaps.length} gaps`)
   const q = (xs: ReadonlyArray<number>) => { const o = [...xs].sort((a, b) => a - b); return o.length === 0 ? "none" : [0.1, 0.5, 0.9, 1].map((p) => o[Math.min(o.length - 1, Math.floor(p * o.length))]!.toFixed(1)).join("/") }
   const fl = gauge.flights()
   const dist = `p10/p50/p90/max: gaps ${q(gaps.map(([a, b]) => b - a))} ms, lateBy ${q(fl.map((f) => f.lateBy))}, refused ${q(fl.map((f) => f.refused))}, waits ${q(fl.map((f) => f.took - f.asked))}`
@@ -371,7 +389,20 @@ await check("GD6 on a file another process holds for the middle half of each of 
   assert.ok(m >= 120, `the probe said where ${m} of its samples fell in their slots in 12 s`)
   assert.ok(D <= Dmax,`the probe's samples are not uniform in their slots: D ${D.toFixed(3)} over ${m} samples, over ${Dmax.toFixed(3)}`)
   assert.ok(Math.abs(rho - held) <= 4 * sigma, `on a file held ${held.toFixed(3)} of the time, in phase with the slots, the probe measured ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ off`)
-  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, D ${D.toFixed(3)} of ${Dmax.toFixed(3)} (a middle sampler would read ${mid.toFixed(3)}), ${gauge.late() - late0} not counted (state not known)`
+  // (and the probe's commits are not placed by its samples, ticket 603: the share of commits begun within 1 ms after
+  // a sample's time is what a commit timed apart from the samples meets by chance, 1 ms of each ${slot} ms slot, within
+  // 4 binomial σ. A commit made on the sample that found the lock free, as before, begins within a millisecond of it
+  // every time: the control, those commits' own times checked the same way)
+  const dues = [...gauge.dues()].sort((a, b) => a - b)
+  const afterSample = (t: number) => { let lo = 0, hi = dues.length - 1, at = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (dues[m]! <= t) { at = m; lo = m + 1 } else hi = m - 1 } return at < 0 ? Infinity : t - dues[at]! }
+  const inWindow = gauge.flights().filter((f) => f.asked >= from && f.asked <= to)
+  const close = (ts: ReadonlyArray<number>) => ts.filter((t) => afterSample(t) < 1).length
+  const p = 1 / slot, nf = inWindow.length, allowed = nf * p + 4 * Math.sqrt(nf * p * (1 - p)) + 1
+  const placed = close(inWindow.map((f) => f.asked))
+  assert.ok(nf >= 20, `the probe made ${nf} commits in 12 s`)
+  assert.ok(placed <= allowed, `${placed} of the probe's ${nf} commits began within 1 ms after a sample, over the ${allowed.toFixed(1)} commits timed apart from the samples meet by chance: its commits are placed by its samples`)
+  assert.ok(close(dues.slice(0, nf).map((d) => d + 0.05)) > allowed, "the control: commits begun at their samples were not found placed by them")
+  return `held ${held.toFixed(3)}, ρ ${rho.toFixed(2)} over ${n} samples, ${((rho - held) / sigma).toFixed(1)} σ, D ${D.toFixed(3)} of ${Dmax.toFixed(3)} (a middle sampler would read ${mid.toFixed(3)}), ${gauge.late() - late0} not counted (state not known); ${placed} of ${nf} commits within 1 ms after a sample, ${allowed.toFixed(1)} allowed`
 }).pipe(Effect.scoped))
 
 await check("GD7 a probe whose samples are too few for its σ says so, and its run is judged by its own progress: gates met pass, one missed fails; enough samples, a free machine, a saturated or hung storage give their own verdicts", Effect.sync(() => {
@@ -566,7 +597,8 @@ await check("GD10 GD3 judges each commit by its own asks: one ask descheduled el
   // next gap. Under load one commit's refused ask was descheduled 15 ms, and another's winning ask returned 20 ms past
   // its gap's end. Before, one ask's time, the run's longest, was added to every commit's bound: no 13 ms gap was long
   // enough for any, so GD3 judged none and failed its control (0 of 47, load 21 to 30); and a commit was judged by
-  // its ask's return, not its start)
+  // its ask's return, not its start. Each flight here is a commit's own asks, as the committer makes them since ticket
+  // 603, no sample's ask among them)
   const T0 = 1.8e12, cycles = 40
   const gap = (i: number) => [T0 + i * 113 + 100, T0 + i * 113 + 113] as const
   const gaps = Array.from({ length: cycles }, (_, i) => gap(i))

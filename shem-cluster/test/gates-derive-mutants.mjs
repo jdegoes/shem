@@ -28,10 +28,11 @@
 //   ticket 593 (GD7: "report's failures: true, true, true, false");
 // - `sparse-gate-estimate`: a gate read while the probe is too sparse is its estimate, not its ceiling, so a step can be
 //   cut off by a bound not known to a factor of 2 (GD7: "a gate read while too sparse is not its ceiling").
-// Ticket 596's, on what ρ counts (GD11, run alone):
-// - `own-hold-unsampled`: the probe's own hold after the sample its commit answers, in that sample's slot (`r`), is
-//   not counted as held. With its commits held 60 ms, ρ reads low by about 6σ (GD11: "the probe's own commits held
-//   60 ms each, the probe measured ρ").
+// Ticket 603's, on the samples being pure asks (GD11, run alone):
+// - `sample-commits`: a sample that finds the lock free writes and holds it 20 ms, as the probe's commits did when
+//   they were made on the samples, before it lets it go (under a slot, so the sampler keeps its slots). Its thread
+//   waits out the hold, so no sample sees it, and ρ reads under the held fraction, which counts it (GD11: "the probe's
+//   own commits held 60 ms each, the probe measured ρ").
 // Run after `npm run build`: node test/gates-derive-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -59,7 +60,7 @@ const ASK_AGAIN = "after(${ASK_EVERY}, attempt)"
 const SAMPLE_FIRST = "const next = () => at(edge + Math.random() * w)"
 const SAMPLE_NEXT = "const following = edge + Math.random() * w"
 const SPARSE_MET = "if (sparse && Exit.isSuccess(exit)) {"
-const OWN_HELD = "a + s.busy * (s.w ?? 1) + (s.r ?? 0), 0)"
+const PURE_ASK = 'db.exec("rollback"); return 0'
 const SPARSE_GATE = "d.sparse ? base + (st.commits + st.hops) * W_MAX :"
 const mutants = [
   { name: "densify-never", target: "gatesDerive", file: GATES, edits: [[FIRST, "const first = slot;"], [STEER, "const next = cur;"]],
@@ -84,7 +85,8 @@ const mutants = [
     expect: "report's failures: true, true, true, false" },
   { name: "sparse-gate-estimate", target: "gatesDerive7", file: GATES, edits: [[SPARSE_GATE, "false ? base + (st.commits + st.hops) * W_MAX :"]],
     expect: "a gate read while too sparse is not its ceiling" },
-  { name: "own-hold-unsampled", target: "gatesDerive11", file: GATES, edits: [[OWN_HELD, "a + s.busy * (s.w ?? 1), 0)"]],
+  { name: "sample-commits", target: "gatesDerive11", file: GATES,
+    edits: [[PURE_ASK, 'db.exec("create table if not exists t_sampled (x)"); db.exec("insert into t_sampled values (1)"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); db.exec("commit"); return 0']],
     expect: "the probe's own commits held 60 ms each, the probe measured ρ" }
 ]
 const args = process.argv.slice(2)
@@ -110,6 +112,6 @@ const EXACT = {
   "sample-mid-slot": [GD6],
   "sparse-no-verdict": [GD7],
   "sparse-gate-estimate": [GD7],
-  "own-hold-unsampled": [GD11]
+  "sample-commits": [GD11]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster gates-derive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 240_000 }))

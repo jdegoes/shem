@@ -899,46 +899,37 @@ one round 2 of 8 copies had elements processed after their run's end.
 
 Liveness (a first element, every call's end, the shards shared, runs
 settled) is gated by bounds derived from the
-run's own storage (`test/gates.ts`). A child process samples the
-test's file once in each 200 ms slot of the run, at a time uniform
-over the slot (stratified sampling), on a clock of its own. So the
+run's own storage (`test/gates.ts`). The probe is two child
+processes, so what it does never depends on where a sample fell
+(ticket 603, decision 1410). The sampler asks for the test's file's
+write lock once in each 200 ms slot of the run, at a time uniform over
+the slot (stratified sampling), on a clock of its own. It asks with no
+busy timeout and lets the lock go at once, a rollback with nothing
+written: a pure ask, which changes nothing it measures. So the
 fraction of samples finding the lock held is an unbiased estimate of
 its occupancy over the probe's slots, whatever the holders' rhythm,
-with a variance at most simple random sampling's. The occupancy is
-every holder's, the probe's own commits included: a runner's commit
-waits on the probe's holds as on any writer's, so ρ means them too.
-The probe commits on the sample that finds the lock free, so the hold
-it makes after that sample, in the rest of the sample's slot, is where
-none of that slot's samples can fall. That time is the lock held,
-known exactly, and ρ counts it as held, `r` ms a commit (ticket 596,
-decision 1408). Uncounted, ρ read low by about the flights begun on a
-free sample times half a slot each: with the probe's commits held
-60 ms, as disk load holds them, 0.04 to 0.09 low, z −1.6 to −4.3 (by
-order, GD11). Counted, it over-corrects: about +0.013 by order (z +0.8
-to +1.9) and +0.04 under disk load (GD2, z +1.5 to +2.5). Inferred,
-not proved by order: a writer that wanted the lock during the probe's
-hold is moved, not removed, and a later slot's sample counts it where
-it now is, while this slot's sample counted it where it would have
-been. Ticket 603 is the exact cure: samples that are pure asks, and
-the probe's commits on a schedule independent of them. A sample is the
-lock's state at its slot's time. One due during the probe's own
-commit, which stops its event loop, counts as held. Before, it fired
-just after that commit as an ask: a quarter of the asks in ticket 27
-under load came within 5 ms of the probe's own commit and found the
-lock free 69% of the time, against 23% for the rest, so ρ read 0.01
-to 0.04 low. E read low with it, and the gates were slightly too
-strict: a shorter gate than the storage's load accounts for. A gate
-reads ρ over the whole run so far, since a step of a few seconds has
-too few samples.
-Every sample asks for the lock at its own time, and one whose state
-at that time is not known is not counted; the probe says how many.
+with a variance at most simple random sampling's. The committer makes
+the probe's own commits, which measure a commit's wait, on a schedule
+of its own: one at a time uniform in each of its slots. The occupancy
+is every holder's, the probe's own commits included: a runner's commit
+waits on the probe's holds as on any writer's, so ρ means them too,
+and the sampler finds them held where they are, as it finds the
+others'. By order, with the probe's commits held 60 ms, as disk load
+holds them (GD11), z was −0.0, +0.4, −0.9, +0.4, +1.7 and −0.0.
 
-- A sample due while the probe is already asking asks once more at
-  its time, and is what that ask finds. Before, such a sample counted
-  as held until the probe took the lock. But the other holder let the
-  lock go somewhere between two asks, and the ask after the sample's
-  time was held back by the wait for it. So those samples were mostly
-  free, and ρ read high in GD2.
+Before ticket 603 one process committed on the sample that found the
+lock free. Its hold after that sample, in the rest of the sample's
+slot, was where none of that slot's samples could fall, and ρ read
+0.04 to 0.09 low by order (z −1.6 to −4.3). Counting that hold as held
+(`r`, ticket 596, decision 1408) over-corrected, about +0.013 by order
+and +0.04 under disk load: a writer moved by the probe's hold was
+counted where it would have been and where it was. The one process
+also had to treat a sample due during its own commit, or while it was
+asking, as a case of its own. A gate reads ρ over the whole run so
+far, since a step of a few seconds has too few samples. A sample whose
+state at its time is not known is not counted; the probe says how
+many.
+
 - Each sample's timer is set early, by a margin taken from the
   timers' measured lateness (the latest of the last 100 firings, plus
   1 ms, at least 3 ms and at most a quarter of a slot), and the probe
@@ -969,8 +960,10 @@ that finishes within its ceiling passes, where a known estimate would
 have failed it. A step that hangs still fails, at its ceiling. Before
 ticket 593 a sparse run gave no verdict and failed, and ticket27-end
 failed that way alone at ρ 0.88. Load pushes ρ towards 1, which needs
-more samples, and raises the probe's shortest slot, so a loaded run
-could stay sparse however long it ran.
+more samples. Before ticket 603 load also raised the probe's shortest
+slot, its own holds over its share, so a loaded run could stay sparse
+however long it ran. Under CPU load the sampler's spin can still set
+it (ticket 608).
 
 A check that reads a gate as its control waits for the probe's samples
 to give a verdict first, judged by their arrival, not by a window
@@ -988,13 +981,19 @@ length, so ρ stays unbiased over slots of unequal length, its band
 taken over the effective number of samples, `(Σw)² / Σw²`. A run
 still sparse at its end is judged by its own progress, as above.
 
-The shortest slot is derived from the probe's own cost, measured as it
-runs, so the probe cannot move what it measures by more than
-`PROBE_SHARE`, a tenth (a tenth of the factor of 2 the verdict
-needs). At slots of `s` the probe holds the lock `(1 − ρ) H / s` of
-the time, `H` its own hold, which raises a commit's expected wait by
-`H / s`; and it spins its last `EARLY` ms to each sample's time, a
-share `EARLY / s` of a core. So `s ≥ max(H, EARLY) / PROBE_SHARE`.
+The probe's own cost is measured as it runs and bounded, so the probe
+cannot move what it measures by more than `PROBE_SHARE`, a tenth (a
+tenth of the factor of 2 the verdict needs). The sampler spins its
+last `EARLY` ms to each sample's time, a share `EARLY / s` of a core
+at slots of `s`, so `s ≥ EARLY / PROBE_SHARE`. Its ask holds the lock
+for a rollback of nothing. The committer's commits, one in each of its
+slots of `F`, hold the lock `H / F` of the time, `H` its own hold,
+which raises a commit's expected wait by `H / (F (1 − ρ))`. So
+`F ≥ H / (PROBE_SHARE (1 − ρ))` (with `1 − ρ` at least 0.05), and at
+least the sampler's slot; it starts at 200 ms, until its hold is
+measured. Before ticket 603 the commits were the samples', so the
+probe's own hold set the samples' shortest slot too: under CPU load
+its holds of about 100 ms held it at 1 s, and GD8 gave no verdict.
 The liveness verdict says the probe's own share of the lock's time,
 what it moved E by, and its shortest slot, so a run where the probe
 weighed on the file says so. GD8 shows it on a file held 80% of the
@@ -1005,17 +1004,17 @@ floor, and ρ is read at the top of its 2σ band. GD1 to GD7 keep fixed
 slots, to check the estimator itself. `test/gates-derive-mutants.mjs`
 holds a probe that never densifies and one that stops sampling 3 s
 in: each gives no verdict and fails GD8.
-At each sample it makes one write transaction, at `synchronous = FULL`
-as the runners do, asking for the write lock with no busy timeout and
-again every 2 ms. It says it is waiting, as the provider's writes do,
-so it gets its turn. A sample that finds the lock held, or a probe
-still waiting, counts as held, and the fraction held is the lock's
-occupancy ρ. The file's commits, by every process, are counted from its
+Each of the committer's commits writes one row, at `synchronous =
+FULL` as the runners do, asking for the write lock with no busy
+timeout and again every 2 ms. It says it is waiting, as the provider's
+writes do, so it gets its turn. A sample that finds the lock held
+counts as held, and the fraction held is the lock's occupancy ρ. The
+file's commits, by every process, are counted from its
 write-ahead log, X a second. The lock's service time is the time it is
 held per commit, `h = ρ / X`, and `C = 1 / h` the file's capacity in
 commits a second. A commit's expected wait is
 `E = max(h / (1 − ρ), M) + Q`: one server's queue wait at occupancy ρ,
-or M, the probes' mean wait, if longer, after Q, the runners' writes'
+or M, the probe's commits' mean wait, if longer, after Q, the runners' writes'
 mean wait for their process's connection, which each runner accounts
 for (`accountLoops`): the probe, a process of its own, never waits
 behind a runner's queue. The runners also account for each read of
@@ -1080,9 +1079,15 @@ fails. GD2's bound, E, is checked against what the holder's account
 implies: E at the top of the held fraction's 4σ band, from the file's
 time per commit. A fixed 1 s failed a correct probe under disk load,
 E 1.3 to 1.9 s at ρ 0.86. GD11 is GD2's file with the probe's own
-commits held 60 ms each, by order, and 20 s of 25 ms slots, so the
-bias `r` removes is about 6σ there (`own-hold-unsampled` in
-`test/gates-derive-mutants.mjs` leaves `r` out, and GD11 fails). GD8's
+commits held 60 ms each, by order, and 20 s of 25 ms slots: ρ is the
+held fraction, the other's and the probe's own (at least 0.02 of the
+window), within 4σ. Made on the samples, as before ticket 603, those
+holds put ρ about 6σ low there (`sample-commits` in
+`test/gates-derive-mutants.mjs` makes a sample that finds the lock
+free commit and hold it 20 ms, and GD11 fails). GD6 also checks that
+the probe's commits are not placed by its samples: the share begun
+within 1 ms after a sample is what chance gives, 1 ms of each slot,
+within 4σ, with a control of commits begun at their samples. GD8's
 holder proves its setup before the probe starts: 10 holds said and a
 duty of 0.7 to 0.9. A setup not met is a harness error by name, no
 verdict, not GD8 failing. Under load GD8 once judged a file its holder
@@ -1094,6 +1099,9 @@ to fire with, plus an ask's own time, after it began asking. The bound
 is the gaps and lag measured in the same run; a fixed 500 ms failed a
 correct probe under test-all's load. A probe pausing 50 ms between
 asks, or asking in SQLite's busy handler, misses such gaps and fails.
+GD3 runs until 10 commits are judged, by progress, not for a fixed
+10 s: the committer's slot keeps its holds within its share, about
+1 s on that file, so 10 s gave 6 to 46 commits.
 `test/gates-hang.ts` freezes the
 file (another process keeps its write lock) and checks that a gated
 step and a gated wait both fail at their 16 s ceiling; with no cap
