@@ -1,15 +1,15 @@
 ---
 id: 618
 title: "Golem: creations-check's answer-progress assumes its feed wrote every 100 ms, and under load it did not"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
 assignee: agent-aaa7914e7a311b36e
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1416]
+resolution: fixed
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -52,3 +52,41 @@ The code is the same on main (`scripts/creations-check.mjs`, the
 
 - `code/shem-golem/evidence/ticket-618/f4-rr2-setup.out.gz`: the setup
   part's output from F4's retake (t126-logs/t489/f4-rr2).
+
+## Log
+
+- 2027-01-02: fixed (decision 1416), on the coordinator's direction to
+  fix every such feed in the setup checks at once. A grep of the setup
+  part's 84 scripts for timers that feed a judged wait found three:
+  - `creations-check`'s `answer-progress`, this ticket's failure: an
+    answer not taken now fails only if `answerOwn` cut the wait under
+    300 ms after the feed's last record;
+  - `creations-check`'s `signal-progress`, its early branch (ticket 607
+    fixed only the later one): an abort within the 1.2 s fails only if
+    it came under 300 ms after the feed's last record before it;
+  - `bounded-quiet-check`'s `quiet-moving`, whose file grows every
+    0.5 s: a cut fails it only if it came under 2 s after the feed's
+    last append.
+
+  Each is judged by its feed's progress, not by the wall: the answer
+  comes, and the feed stops, once the feed has written records spanning
+  the case's time. A cut under the bound after the feed's last record
+  fails at once. A later one was right, the feed having stalled, and the
+  sample goes on from the feed's next record, waiting on the feed with
+  no count; a feed that never writes again is stopped as hung by the
+  silence guard, named in the line said before the wait. A first draft
+  retried a stalled sample up to five times; the coordinator rejected
+  it, since a retry loop turns load into passes. Each fixed block has a
+  mutant that cuts while the records still come: `signal-blind`
+  (`ownSignal` blind to its own records), the existing `answer-fixed`,
+  and `quiet-total` (`bounded.mjs --quiet` as a total timer, run on a
+  copy of it). `judged-unread` has `ownDeadline` judge without reading
+  what its feed wrote.
+  `bounded-quiet-check` now runs with `--mutants` in setup. The other
+  timers found (`creations-check`'s `more` feed of others' records,
+  `run-agents-check`'s heartbeat mutant, `server-capture`'s idle child)
+  feed nothing a verdict is judged from.
+  Rows: `creations-check --mutants` (14 mutants caught),
+  `bounded-quiet-check --mutants`, core's exit-output and conflict gates
+  with `--mutants`, Golem's gen-try gate, the setup part, markdownlint
+  and check-landing.

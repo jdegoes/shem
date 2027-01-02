@@ -11,11 +11,19 @@
 //   - said: `sayOwnCreations` says each of the check's own creations answered, and none of another request's;
 //   - answer-progress (ticket 566): `answerOwn` takes an answer that comes after its bound while its own agents log
 //     all along, and says none came once they stop, not before its bound.
+// signal-progress and answer-progress feed their own records from a 100 ms interval, which under load fires late and
+// skips, so each is judged by its feed's progress, not by the wall (tickets 607 and 618, decision 1416): its answer
+// comes, and its feed stops, once the feed has written records spanning 1.2 s; a cut that came under the bound after the
+// feed's last record fails at once; one that came later was right, the feed having stalled, and the sample goes on from
+// the feed's next record, waiting on the feed with no count (a feed that never writes again is stopped as hung by the
+// silence guard, the line said before the wait naming it).
 // Mutants (--mutants), each must fail: count-all (every creation counted as own), no-net (the bound never net),
 // since-last (the wait runs while any creation is answered, from the last one's end), sum-not-union (overlapping
 // creations summed), never-shows-waits (a wait with no own creation never over), say-any (every creation said), answer-fixed (`answerOwn` a
 // fixed race with its bound, as DR-10's wait was before ticket 566), signal-short (`ownSignal` aborting a third of its
-// bound after its own records stop, ticket 607).
+// bound after its own records stop, ticket 607), signal-blind (`ownSignal` blind to its own records, so it aborts at
+// its bound while they still come: signal-progress's early branch, ticket 618), judged-unread (`ownDeadline` judging
+// without reading what its feed wrote since it began, ticket 618).
 //   node scripts/creations-check.mjs [--mutants]
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -44,6 +52,16 @@ const instance = (fromMs, toMs, agent) => [
   `    in golem_worker_executor::worker::invocation_loop::startup::create_instance with agent_id: ${C}/${agent}, agent_type: X`,
 ]
 
+/** A feed of a check's own records, `write(now)` every `every` ms (ticket 618): `last()`, its latest write's time (its
+ *  start before any); `before(at)`, its last write at or before `at`; `next()`, its next write; `reach(t)`, its first
+ *  write at or after `t`; `stop()`. Judged by these, a check waits on what its feed wrote, not on the wall. */
+const feedOf = (write, every) => {
+  const writes = [Date.now()], waiters = []
+  const timer = setInterval(() => { const now = Date.now(); write(now); writes.push(now); for (const w of waiters.splice(0)) w(now) }, every)
+  const next = () => new Promise((r) => waiters.push(r))
+  const reach = async (t) => { while (writes.at(-1) < t) await next() }
+  return { last: () => writes.at(-1), before: (at) => writes.filter((w) => w <= at).at(-1) ?? writes[0], next, reach, stop: () => clearInterval(timer) }
+}
 const check = async (src) => {
   const dir = mkdtempSync(join(tmpdir(), "creations-"))
   let m
@@ -174,29 +192,50 @@ const check = async (src) => {
       {
         // (judged from the last record written, not from 1.2 s: under load the 100 ms interval fires late and skips, so
         // the last record can come well before 1.2 s, ticket 607)
-        const p = fresh.ownSignal(300, own), t1 = Date.now()
-        let lastWrite = t1
-        const feed = setInterval(() => { lastWrite = Date.now(); writeFileSync(log, instance(lastWrite - T0, lastWrite - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(lastWrite - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }) }, 100)
-        await new Promise((r) => setTimeout(r, 1_200))
-        clearInterval(feed)
-        const early = p.aborted
-        let hang2
-        const later = await Promise.race([
-          new Promise((r) => { if (p.aborted) r(true); else p.addEventListener("abort", () => r(true), { once: true }) }),
-          new Promise((r) => { hang2 = setTimeout(() => r(false), HANG) }),
-        ])
-        clearTimeout(hang2)
-        if (early) out.push(`signal-progress: aborted while its own records came every 100 ms (${p.reason?.message})`)
-        else if (!later) out.push(`signal-progress: not aborted ${HANG / 1000} s after its own records stopped`)
-        else if (Date.now() - lastWrite < 300) out.push(`signal-progress: aborted ${Date.now() - t1} ms in, ${Date.now() - lastWrite} ms after its last own record (${lastWrite - t1} ms in), under 300 ms`)
+        // (an abort within the 1.2 s judged the same way, from the feed's last record before it: one under 300 ms after
+        // it fails at once; one later was right, the feed stalled, and the sample goes on from its next record, ticket 618)
+        const feed = feedOf((now) => writeFileSync(log, instance(now - T0, now - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(now - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
+        let p, t1, abortAt
+        try {
+          for (;;) {
+            t1 = feed.last(); abortAt = undefined
+            const q = fresh.ownSignal(300, own)
+            const aborted = new Promise((r) => q.addEventListener("abort", () => { abortAt = Date.now(); r() }, { once: true }))
+            await Promise.race([feed.reach(t1 + 1_200), aborted])
+            if (!q.aborted) { p = q; p.aborted$ = aborted; break }
+            const gap = abortAt - feed.before(abortAt)
+            if (gap < 300) { out.push(`signal-progress: aborted ${abortAt - t1} ms in, ${gap} ms after its last own record, while they still came (${q.reason?.message})`); break }
+            console.log(`# creations: signal-progress: aborted ${abortAt - t1} ms in, ${gap} ms after its feed's last record, rightly (its feed stalled); waiting for its feed's next record to go on`)
+            await feed.next()
+          }
+        } finally { feed.stop() }
+        if (p !== undefined) {
+          const stoppedAt = feed.last()
+          let hang2
+          const later = await Promise.race([p.aborted$.then(() => true), new Promise((r) => { hang2 = setTimeout(() => r(false), HANG) })])
+          clearTimeout(hang2)
+          if (!later) out.push(`signal-progress: not aborted ${HANG / 1000} s after its own records stopped`)
+          else if (abortAt - stoppedAt < 300) out.push(`signal-progress: aborted ${abortAt - t1} ms in, ${abortAt - stoppedAt} ms after its last own record (${stoppedAt - t1} ms in), under 300 ms`)
+        }
       }
       // (answer-progress, ticket 566: an answer 1.2 s in, its own agents logging every 100 ms meanwhile, is taken with a
       // 300 ms bound; with none of their records, none came, at the bound and not before)
+      // (its answer comes once its feed has written records spanning 1.2 s from the wait's start, not at a wall 1.2 s; a
+      // cut under 300 ms after the feed's last record fails at once; one later was right, the feed stalled, and the
+      // sample goes on from its next record, ticket 618)
       {
-        const feed = setInterval(() => writeFileSync(log, instance(Date.now() - T0, Date.now() - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(Date.now() - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
-        const late = await fresh.answerOwn(new Promise((r) => setTimeout(() => r({ status: 200, text: "late" }), 1_200)), 300, own)
-        clearInterval(feed)
-        if (late.status !== 200) out.push(`answer-progress: an answer 1.2 s in, its own agents logging every 100 ms, not taken: ${late.text}`)
+        const feed = feedOf((now) => writeFileSync(log, instance(now - T0, now - T0 + 1, "ShemHttp()[m]").join("\n") + "\n" + router(now - T0, 5, OWN_URI, "ShemHttp()[m]").join("\n") + "\n", { flag: "a" }), 100)
+        try {
+          for (;;) {
+            const t3 = feed.last()
+            const late = await fresh.answerOwn(feed.reach(t3 + 1_200).then(() => ({ status: 200, text: "late" })), 300, own)
+            if (late.status === 200) break
+            const endAt = Date.now(), gap = endAt - feed.before(endAt)
+            if (gap < 300) { out.push(`answer-progress: an answer 1.2 s in, not taken: cut ${endAt - t3} ms in, ${gap} ms after its own agents' last record, while they still came: ${late.text}`); break }
+            console.log(`# creations: answer-progress: cut ${endAt - t3} ms in, ${gap} ms after its feed's last record, rightly (its feed stalled); waiting for its feed's next record to go on`)
+            await feed.next()
+          }
+        } finally { feed.stop() }
         const t2 = Date.now()
         let hang3
         const none = await Promise.race([fresh.answerOwn(new Promise(() => {}), 300, own), new Promise((r) => { hang3 = setTimeout(() => r(undefined), HANG) })])
@@ -235,6 +274,10 @@ const MUTANTS = {
   "routers-unlearned": ["  if (byUri && agent !== undefined) routers.add(agent)\n", ""],
   // (ticket 607's: a signal that aborts a third of its bound after its own records stop)
   "signal-short": ["  const cancel = ownDeadline(bound, own, (said) =>\n    c.abort(", "  const cancel = ownDeadline(bound / 3, own, (said) =>\n    c.abort("],
+  // (ticket 618's: `ownSignal` blind to its own records, so it aborts at its bound while they still come)
+  "signal-blind": ["  const cancel = ownDeadline(bound, own, (said) =>\n    c.abort(", "  const cancel = ownDeadline(bound, { uris: [] }, (said) =>\n    c.abort("],
+  // (ticket 618's: `ownDeadline` judging without reading what its feed wrote since it began)
+  "judged-unread": ["  const timer = setInterval(() => {\n    f.poll()\n    const now = Date.now()\n    if (!stalledAt(", "  const timer = setInterval(() => {\n    const now = Date.now()\n    if (!stalledAt("],
   // (ticket 566's: the wait as DR-10's was, a fixed race with its bound)
   "answer-fixed": ["  const cancel = ownDeadline(bound, own, (said) => resolve({ status: 0, text: `no answer within ${bound} ms of the last progress of its own agents (${said})` }))",
     "  const t = setTimeout(() => resolve({ status: 0, text: `no answer within ${bound} ms` }), bound), cancel = () => clearTimeout(t)"],

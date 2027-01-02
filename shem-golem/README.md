@@ -2569,7 +2569,18 @@ while unrelated creations go on. For progress, its cases
 `progress-own`, `since-last`, `own-stall-amid-others`, `never-shows`
 and `signal-progress` are caught by the mutants `progress-count-all`,
 `progress-since-start`, `progress-never-shows-waits` and
-`routers-unlearned`.
+`routers-unlearned`. Its cases `signal-progress` and `answer-progress`
+feed the request's own records from a 100 ms timer, and are judged by
+that feed's progress, not by the wall (tickets 607 and 618, decision
+1416). The answer comes, and the feed stops, once the feed has written
+records spanning 1.2 s. A cut under the bound after the feed's last
+record fails at once. A later cut was right, the feed having stalled
+under load, and the sample goes on from the feed's next record, with
+no count; a feed that never writes again is stopped as hung. The
+mutants `signal-short`, `signal-blind`, `answer-fixed` and
+`judged-unread` are caught. `scripts/bounded-quiet-check.mjs
+--mutants` judges `quiet-moving` the same way, from its feed's appends,
+and its mutant `quiet-total` is caught.
 
 `scripts/route-own.mjs` (ticket 494) names a router request's own
 agents from its URL: its router, and for an actor's method

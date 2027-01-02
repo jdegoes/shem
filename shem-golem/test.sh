@@ -111,8 +111,9 @@ if part setup; then
   node scripts/handler-purity.mjs --mutants || exit 1
   node scripts/handler-purity.mjs || exit 1
   # (a wait cut by no progress, not by a total time: bounded.mjs --quiet, which spin-stop waits under, ticket 420;
-  # its three cases on a progress file, no server)
-  node scripts/bounded-quiet-check.mjs || exit 1
+  # its three cases on a progress file, no server; quiet-moving judged from its feed's own appends, and its mutant
+  # quiet-total caught, ticket 618)
+  node scripts/bounded-quiet-check.mjs --mutants || exit 1
   # (that lock, checked: a reinstall or an ordering copy's build during a build of Shem, or of a Shem without dist/, fails
   # loudly and copies nothing)
   node scripts/lock-check.mjs
