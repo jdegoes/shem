@@ -40,6 +40,12 @@ const timed = (path, answer) => {
 }
 /** `GET <base><path>` with the inspection token. */
 export const get = (path) => timed(path, fetch(`${base}${path}`, bounded(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } })))
+/** A listing, `GET <base><path>` with the inspection token and no bound of its own (ticket 602, decision 1412, as
+ *  decision 1085 judges the run's agent listing): each of its pages is a Golem `workers/find` page, which costs about
+ *  20 ms an agent and many times that under load (G54; a 92 s page seen at a load of 214), so a bound the listing cannot
+ *  meet would judge Golem's cost. A listing that never answers leaves its check silent, and the step's hang guard
+ *  (test.sh's HANG_GUARD, scripts/progress.mjs) stops it as hung. Said once answered past SAID_MS, as `get`'s. */
+export const getListing = (path) => timed(path, fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } }))
 /** `GET <base><path>` with no credentials at all: the request is built with no headers, and checked to carry no
  *  Authorization header before it is sent. */
 export const getAnon = (path) => {

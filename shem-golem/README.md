@@ -2557,7 +2557,8 @@ and calls, DR-8 to DR-12 among them), `router-checks.mjs`'s
 `router-interrupt-stream` (its wait for a first element, by its router
 and its `hangs` agent, ticket 523; a far guard of 120 s only against a
 hang), `end-parity.mjs`,
-`inspection-checks.mjs`'s requests and `calls.mjs`'s `shem calls` run,
+`inspection-checks.mjs`'s requests (not its listings, `getListing`,
+decision 1412) and `calls.mjs`'s `shem calls` run,
 and `await-dropped.mjs`. `end-parity.mjs` and `http-trigger-at.mjs`
 also say their progress (own creations, or requests, answered), so
 test.sh's deadline for silence stops them only while none is answered.
@@ -3168,6 +3169,34 @@ full run makes about 143 agents (121 actors and 19 receipt records,
 among others); after it, none of them is left.
 `scripts/server-stats.mjs` prints the server's resident memory and its
 agents by type, counted the same way.
+
+The calls listing is judged as the run's agent look is (decision 1085):
+by silence, not by a bound (ticket 602, decision 1412).
+Each `GET /?calls` is a chain of Golem `workers/find` pages inside the
+router. `calls.mjs`'s listings go through `getListing`
+(`scripts/inspection-checks.mjs`), which has no bound of its own.
+`test.sh` runs `calls.mjs` at the hang guard, so a listing never
+answered is stopped as hung there, with its last lines.
+
+- Before, a listing was cut 90 s after its router's last record. In
+  ticket 481's shared run one page took over 90 s at a 1-minute load
+  of up to 214, so the listing failed though the server was working.
+- An uncut timing on Golem 1.6.5 found no hang (G54's sighting of
+  2027-01-02). With 1,726 agents at a load of about 25, pages took
+  3.5 to 4.6 s and the last 18 to 24 s.
+- `scripts/listing-bound-check.mjs --mutants` (setup part) takes a
+  listing answered after 6 s from a fake router. Its mutant
+  `bound-back` puts a 5 s bound back, and must fail.
+
+`golem-calls-queued` holds its actor's turn so that its triggers
+queue: `turnhold.bump`'s first turn spins up to about 10 min (a count
+of rounds, as a handler may not read a clock). The check polls the
+listing until both triggers are listed, then deletes the agent. An
+interrupt would not end the turn, as the next queued trigger starts the
+agent again. It fails at once if the agent stops running before both
+are listed (its metadata, every 10 s; mutant `spins: 0`).
+`golem-calls-queued-ran` checks that triggers leave the listing once
+they have run.
 
 `scripts/properties-delivery.mjs` and `scripts/properties-restarts.mjs`
 check Shem's delivery rules on Golem with the shared property suite's

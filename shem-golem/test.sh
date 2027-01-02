@@ -203,6 +203,9 @@ if part setup; then
   # mutants count-all, no-net, since-last, sum-not-union, say-any, never-shows-waits); a wait's, from its own agents'
   # last record (ticket 496; progress-count-all, progress-since-start, progress-never-shows-waits, routers-unlearned)
   node scripts/creations-check.mjs --mutants || exit 1
+  # a listing through the router has no bound of its own (decision 1412, ticket 602): a slow answer is taken, and a
+  # bound put back fails (scripts/listing-bound-check.mjs, mutant bound-back)
+  node scripts/listing-bound-check.mjs --mutants || exit 1
   # a router request's own agents named from its URL, its router and its actor's agent (ticket 494, scripts/route-own.mjs;
   # mutants shem-only, key-encoded, fn-as-actor, escape-dropped, router-dropped); a pooled worker's call's, learned from
   # the first record naming its worker (part c; worker-relearned, worker-known-early, worker-unlearned)
@@ -699,7 +702,9 @@ ins=$(checked inspect 2 node scripts/inspect.mjs "$run" "${comp:-none}" 2>&1) ||
 echo "$ins"
 # the router's GET /?calls (ticket 67) lists kept calls and the calls queued in an agent's Golem queue (read from its
 # oplog, decision 502), behind its inspection gate; 401 without the token; shem calls --url
-cl=$(checked calls 2 node scripts/calls.mjs "$run" 2>&1) || fail=1
+# (its listings have no bound of their own, decision 1412: a listing that never answers is stopped here as a silence,
+# at the hang guard, as the run's agent look is, decision 1085)
+cl=$(checked calls "$HANG_GUARD" node scripts/calls.mjs "$run" 2>&1) || fail=1
 echo "$cl"
 # the router's GET /?events (ticket 68) answers 501 behind its inspection gate (no process-wide stream), naming --golem;
 # shem events --url exits 5; shem events counter <key> --golem reads one agent's event log lines (golem agent stream)

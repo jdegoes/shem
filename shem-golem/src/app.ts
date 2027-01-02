@@ -950,6 +950,29 @@ export const turnOnce = Actor.implement(TurnOnce)({
   },
   on: { start: () => ({ state: 0 }) }
 })
+/** The queued-call listing's hold (ticket 602, scripts/calls.mjs's golem-calls-queued): `bump`'s first turn of an
+ *  instance spins `spins` million rounds of computing (no host call and no clock, as `turnonce`'s spin: a handler is
+ *  pure; about 0.1 s a million in Golem's JavaScript runtime), a cap the check sets long and never waits out, since it
+ *  deletes the agent once it has seen the triggers sent meanwhile queued in Golem's invocation queue; later turns
+ *  count at once. An actor's turn cannot await, so this spin is the only way a turn holds Golem's queue. `count` reads
+ *  the count. */
+export const TurnHold = Actor.define("turnhold", { make: { run: Schema.String }, methods: { bump: { argument: { spins: Schema.Number }, result: Schema.Number }, count: { result: Schema.Number } } })
+let held = false
+const holding = (spins: number) => {
+  if (held) return false
+  held = true
+  let x = 0
+  for (let m = 0; m < spins; m++) for (let k = 0; k < 1_000_000; k++) x = (x * 31 + k) | 0
+  return x === 0.5
+}
+export const turnHold = Actor.implement(TurnHold)({
+  state: Schema.Number,
+  methods: {
+    bump: ({ argument, state, succeed }) => { const n = state + (holding(argument.spins) ? 2 : 1); return { state: n, do: [succeed(n)] } },
+    count: ({ state, succeed }) => [succeed(state)]
+  },
+  on: { start: () => ({ state: 0 }) }
+})
 /** `paced`: a call of n = 7 spins before its element 4. */
 export const Paced = Fn.define("paced", { argument: { n: Schema.Number, wait: Schema.Number }, emits: Schema.String, result: Schema.String })
 export const paced = Fn.implement(Paced)(({ n, wait }) => Ch.fromTransform(() => Effect.sync(() => {

@@ -1,15 +1,15 @@
 ---
 id: 602
 title: "Golem: under load the shared part's calls listings go 90 s without their own agents' progress, and golem-calls-queued's trigger never queues"
-state: open
+state: closed
 kind: bug
 area: [provider-golem, tests]
-assignee: unassigned
+assignee: agent-aaa7914e7a311b36e
 created: 2027-01-02
 updated: 2027-01-02
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1412]
+resolution: "fixed: the calls listing has no bound of its own, judged by silence at the hang guard; golem-calls-queued holds its turn by order (turnhold) until both triggers are listed"
+closed_by: agent-aaa7914e7a311b36e
 ---
 
 ## Problem
@@ -74,3 +74,36 @@ repo, at `/Users/john/.tmp/t126-logs/g481/s2k1/control-server.log.gz`.
 - 2027-01-02: filed by agent-aaa7914e, from ticket 481's chunk s2k1,
   whose control failed (no mutant run, no sets recorded): failures no
   ticket held.
+- 2027-01-02: fixed (decision 1412, on the coordinator's ruling and
+  decision 1085's reasoning).
+  - A listing through the router (`getListing` in
+    `scripts/inspection-checks.mjs`, `calls.mjs`'s `GET /?calls`) has
+    no bound of its own: Golem's `workers/find` pages cost what they
+    cost, and a bound the listing cannot meet judges Golem, not Shem.
+    `test.sh` runs `calls.mjs` at the hang guard, so a listing that
+    never answers is stopped by its silence.
+    `scripts/listing-bound-check.mjs --mutants` (setup) checks it
+    offline over a fake router: a listing answered after 6 s is taken,
+    and the mutant `bound-back` (a 5 s bound put back) fails it.
+  - `golem-calls-queued` queues its triggers by order: its first turn
+    is held by the test app's `turnhold` (a spin of rounds, at most
+    about 10 min; an actor's turn cannot await), the check passes once
+    both triggers are listed, and it then deletes the agent, which ends
+    the held turn at once.
+  - Live, under the suite lock, one throwaway server: the control
+    (`calls.mjs` under its part's silence deadline) passed all ten
+    checks; the mutant `until-now` (the turn not held, `spins` 0)
+    failed golem-calls-queued alone, in its words: "the held turn ended
+    before both triggers were listed (status Idle, 0 pending)".
+  - Unverified, and left so: what the listing's agents did in ticket
+    481's 90 s silence. The bound is gone, so that silence no longer
+    fails a listing; a listing that never answers is the hang guard's.
+
+## Evidence
+
+- `code/shem-golem/evidence/ticket-602/control-shared.out.gz`: the
+  shared part's failed control from ticket 481's chunk s2k1.
+- `code/shem-golem/evidence/ticket-602/live-control-and-until-now.out.gz`:
+  the live take, the control and the mutant `until-now`.
+- `code/shem-golem/evidence/ticket-602/live-server.log.gz`: that take's
+  server log.

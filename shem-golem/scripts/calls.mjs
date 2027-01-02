@@ -12,9 +12,36 @@
 // for an unknown actor or function; 400 for a bad query. The listings' mutants are the core's (test/cli-calls.ts
 // CALLS15).
 // Run by test.sh: node scripts/calls.mjs <run>. Prints `ok - <name>` or `not ok - <name>: ...`; exits non-zero on a
-// failure. Every request and process bounded (scripts/inspection-checks.mjs).
+// failure. Every request and process bounded (scripts/inspection-checks.mjs), but its listings (`getListing`, decision
+// 1412): a listing that never answers is stopped by the step's hang guard, as a silence.
 import assert from "node:assert/strict"
-import { base, check, checks, cliOwn, get, getAnon, request, runShem, sleep, token, withToken } from "./inspection-checks.mjs"
+import { base, check, checks, cliOwn, get, getAnon, getListing, request, runShem, sleep, token, withToken } from "./inspection-checks.mjs"
+import { spawnSync } from "node:child_process"
+import "./env.mjs"
+
+/** golem-calls-queued's held turn: `QUEUED_SPINS` million rounds, about 10 min in Golem's runtime (src/app.ts's
+ *  turnhold), a cap never waited out on a pass (the agent is deleted once both triggers are listed); and the check's
+ *  own cap on its polling, `QUEUED_CAP`, past which the turn is taken to have ended first. */
+const QUEUED_SPINS = 6_000
+const QUEUED_CAP = 600_000
+/** How often golem-calls-queued asks whether its held turn is still running (`heldOn`). */
+const HELD_LOOK_MS = 10_000
+const golemCli = (args) => {
+  const where = (process.env.SHEM_GOLEM_DEPLOY_ARGS ?? "-L").split(" ").filter(Boolean)
+  const r = spawnSync("golem", [...args.slice(0, 2), ...where, ...args.slice(2)], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 120_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 })
+  const said = String(r.error?.message ?? `${r.stdout ?? ""}${r.stderr ?? ""}`).replace(/\s+/g, " ")
+  if (r.status !== 0) throw new Error(`golem ${args.join(" ")}: ${said.slice(-300)}`)
+  return r.stdout
+}
+/** Deletes the agent `name` of this app's main component (`golem agent delete`, its answer said on failure). */
+const deleteAgent = (name) => { golemCli(["agent", "delete", name]) }
+/** Whether the agent `name` still holds its turn or has invocations queued (its metadata: `Running`, or a pending
+ *  invocation), with what its metadata said. */
+const heldOn = (name) => {
+  const out = golemCli(["agent", "get", name, "--format", "json"])
+  const status = /"status"\s*:\s*"(\w+)"/.exec(out)?.[1], pending = Number(/"pendingInvocationCount"\s*:\s*(\d+)/.exec(out)?.[1] ?? 0)
+  return { held: status === "Running" || pending > 0, said: `status ${status}, ${pending} pending` }
+}
 
 // (the run's id: a whole number, as its keys and the counter's `start` are made of it; anything else refused at once,
 // as "m<epoch>" once gave NaN, which broke every check at once and read as a mutant's catch, cf2, 2026-12-26)
@@ -33,7 +60,7 @@ const all = async (query, limit = 1000) => {
   const out = []
   let after = null
   for (let i = 0; i < 50; i++) {
-    const r = await get(`/?calls${query}&limit=${limit}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`)
+    const r = await getListing(`/?calls${query}&limit=${limit}${after === null ? "" : `&after=${encodeURIComponent(after)}`}`)
     assert.equal(r.status, 200, await r.clone().text())
     assert.equal(r.headers.get("cache-control"), "no-store")
     const body = await r.json()
@@ -68,7 +95,7 @@ await check("golem-calls-list", async () => {
   assert.deepEqual(mine.receipt, receipt)
   assert.ok(!Number.isNaN(Date.parse(mine.submitted)), `submitted: ${mine.submitted}`)
   assert.ok(!listed.some((c) => c.timer?.timer === actorTimer.timer), "an actor's timed call left out of a wider listing")
-  const wide = await (await get("/?calls&state=all")).json()
+  const wide = await (await getListing("/?calls&state=all")).json()
   assert.equal(typeof wide.actorTimers, "string", `a wider listing says it leaves actors' timed calls out: ${JSON.stringify(wide).slice(0, 300)}`)
   const at = (await all(`&state=all&actor=marker&key=${encodeURIComponent(actorTimer.actor.key)}`)).find((c) => c.timer?.timer === actorTimer.timer)
   assert.ok(at, `the actor's timed call ${actorTimer.timer} listed in its actor's scope`)
@@ -118,36 +145,63 @@ await check("golem-calls-cancelled", async () => {
   assert.deepEqual([never.status, JSON.parse(never.text)], [200, { cancelled: false }])
 })
 await check("golem-calls-queued", async () => {
-  // (calls queued in Golem's invocation queue: a turnonce actor spins about 3 s in its first turn, so the triggers
-  // sent meanwhile wait in its agent's queue; the listing reads them from its oplog, as triggered calls with their
-  // idempotency keys, and drops each once it has run). The first is sent alone, and its 202 awaited, so it is the one
-  // that takes the turn: sent together, any of the three could, and the one the check waits for never queue.
+  // (calls queued in Golem's invocation queue, ticket 602: a turnhold actor's first turn spins QUEUED_SPINS million
+  // rounds, about 10 min, a cap never waited out, so the triggers sent meanwhile wait in its agent's queue;
+  // the listing reads them from its oplog, as triggered calls with their idempotency keys. The first is sent alone,
+  // and its 202 awaited, so it is the one that takes the turn. The check polls the listing until both later triggers
+  // are listed, saying each listing answered (so listings that answer keep it from the step's silence deadline, and
+  // one that never answers is stopped as hung there, its last line the last listing answered), then deletes the agent, ending the held turn and its
+  // queue at once: interrupting would not do, as the next invocation Golem finds queued starts an interrupted agent
+  // again and replays the turn to its cap. It fails if the cap passes first, the turn having ended before both were
+  // listed.)
   const t = encodeURIComponent(`arg:${JSON.stringify({ run: `calls-q-${run}` })}`)
-  const trigger = (n) => post(`/turnonce/${t}/bump`, undefined, { prefer: "respond-async", "idempotency-key": `calls-q-${run}-${n}` })
+  const until = Date.now() + QUEUED_CAP
+  const trigger = (n) => post(`/turnhold/${t}/bump`, JSON.stringify({ spins: QUEUED_SPINS }), { prefer: "respond-async", "idempotency-key": `calls-q-${run}-${n}` })
   const first = await trigger(1)
   const sent = [first, ...await Promise.all([2, 3].map(trigger))]
+  for (const r of sent) assert.equal(r.status, 202, r.text)
   const keys = [2, 3].map((n) => `calls-q-${run}-${n}`)
-  let seen = []
-  for (let i = 0; i < 40 && !keys.every((k) => seen.some((c) => c.idempotencyKey === k)); i++) {
-    const r = await get(`/?calls&actor=turnonce&key=${t}&kind=triggered`)
-    assert.equal(r.status, 200, await r.clone().text())
-    const listed = (await r.json()).calls
-    seen = [...seen, ...listed.filter((c) => !seen.some((x) => x.handle === c.handle))]
-    await sleep(100)
-  }
+  const agent = `ShemTurnhold(${JSON.stringify(`arg:${JSON.stringify({ run: `calls-q-${run}` })}`)})`
+  let seen = [], looked = Date.now()
+  try {
+    for (let i = 1; !keys.every((k) => seen.some((c) => c.idempotencyKey === k)); i++) {
+      if (Date.now() > until) throw new Error(`the held turn's cap (${QUEUED_CAP} ms) passed with ${seen.length} of 2 triggers listed after ${i - 1} listings: the turn ended first (seen: ${JSON.stringify(seen)})`)
+      if (Date.now() - looked >= HELD_LOOK_MS) {
+        looked = Date.now()
+        const h = heldOn(agent)
+        if (!h.held) throw new Error(`the held turn ended before both triggers were listed (${h.said}), after ${i - 1} listings (seen: ${JSON.stringify(seen)})`)
+      }
+      const at = Date.now()
+      const r = await getListing(`/?calls&actor=turnhold&key=${t}&kind=triggered`)
+      assert.equal(r.status, 200, await r.clone().text())
+      const listed = (await r.json()).calls
+      seen = [...seen, ...listed.filter((c) => !seen.some((x) => x.handle === c.handle))]
+      console.log(`# golem-calls-queued: listing ${i} answered in ${Date.now() - at} ms, ${keys.filter((k) => seen.some((c) => c.idempotencyKey === k)).length} of 2 triggers listed`)
+      await sleep(100)
+    }
+  } finally { deleteAgent(agent) }
   for (const k of keys) {
     const c = seen.find((x) => x.idempotencyKey === k)
-    assert.ok(c, `the queued trigger ${k} listed (seen: ${JSON.stringify(seen)})`)
-    assert.deepEqual([c.kind, c.status, c.target.actor, c.target.method], ["triggered", "pending", "turnonce", "bump"])
+    assert.deepEqual([c.kind, c.status, c.target.actor, c.target.method], ["triggered", "pending", "turnhold", "bump"])
     assert.ok(!Number.isNaN(Date.parse(c.submitted)), `submitted: ${c.submitted}`)
   }
+  // (deleted, the agent has nothing queued: no trigger of this check runs on into the next)
+  const after = (await (await getListing(`/?calls&actor=turnhold&key=${t}&kind=triggered`)).json()).calls
+  assert.deepEqual(after, [], `still queued once the agent was deleted: ${JSON.stringify(after)}`)
+})
+await check("golem-calls-queued-ran", async () => {
+  // (queued calls leave the listing once they run: a turnhold held briefly, 30 million rounds, then let run, its three
+  // triggers counted, 1 each, the spin counting nothing (src/app.ts), and none listed once they ran)
+  const t = encodeURIComponent(`arg:${JSON.stringify({ run: `calls-qr-${run}` })}`)
+  const trigger = (n) => post(`/turnhold/${t}/bump`, JSON.stringify({ spins: 30 }), { prefer: "respond-async", "idempotency-key": `calls-qr-${run}-${n}` })
+  const first = await trigger(1)
+  const sent = [first, ...await Promise.all([2, 3].map(trigger))]
   for (const r of sent) assert.equal(r.status, 202, r.text)
-  // (each run: none queued)
   for (let i = 0; ; i++) {
-    const r = await get(`/?calls&actor=turnonce&key=${t}&kind=triggered`)
-    const left = (await r.json()).calls
-    if (left.length === 0) break
-    if (i >= 60) throw new Error(`still queued after they ran: ${JSON.stringify(left)}`)
+    const left = (await (await getListing(`/?calls&actor=turnhold&key=${t}&kind=triggered`)).json()).calls
+    const count = left.length === 0 ? await post(`/turnhold/${t}/count`) : undefined
+    if (count !== undefined && count.status === 200 && JSON.parse(count.text) === 3) break
+    if (i >= 60) throw new Error(`not all run and unlisted: listed ${JSON.stringify(left)}, count ${count?.status} ${count?.text}`)
     await sleep(500)
   }
 })
