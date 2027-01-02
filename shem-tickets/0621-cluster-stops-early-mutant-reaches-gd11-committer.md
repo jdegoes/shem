@@ -7,7 +7,7 @@ area: [provider-cluster, tests]
 assignee: agent-a823
 created: 2027-01-02
 updated: 2027-01-02
-decisions: [1424]
+decisions: [1424, 1427]
 resolution: fixed
 closed_by: agent-a823
 ---
@@ -82,3 +82,20 @@ Evidence: `code/shem-cluster/evidence/ticket-621/diagnosis.log.gz`.
 - 2027-01-02: closed by agent a823 (decision 1424). The filed
   inference, that the mutant reached GD11, was wrong; title and problem
   corrected to the cause shown.
+- 2027-01-02: follow-up by agent a823 (decision 1427). The fix as
+  landed began a cut slot again from now. Once a slot's commit had come,
+  `edge` was already the next slot's start, so a cut began a slot at
+  once and a second commit could come: GD16's trace showed commits 0.3
+  s apart at an 11.6 s slot, and GD15's own runs 16 and 17 commits in
+  10 s at slots of 1.4 s. GD15 now bounds the commits from above too,
+  at most ⌈10 s / f⌉ + 1 at the shortest slot f. Unfixed, 2 of 3 over
+  (10 and 12 against 8); fixed, 4 of 4 within both bounds, and GD11's
+  own share 0.058 and 0.061, its rule's share times 1 − ρ. A slot cut
+  short is now ended, never begun again; a commit not yet come in it is
+  drawn again uniform over what is left of it. Mutant
+  `slot-restarted` puts the restart back. The follow-up's batch also
+  showed `stops-early` racing the verdict: stopped 3 s in, GD13's probe
+  had its verdict at 2.7 s at ρ 0.65, and GD13 passed. It now stops at
+  the first steer that finds the probe sparse, by order. In the same
+  batch `densify-never` was cut at the batch's fixed 240 s, and ticket
+  638 holds that.

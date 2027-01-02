@@ -3,9 +3,10 @@
 // - `densify-never`: the probe starts at its slots (GD8's 1 s), not its floor, and keeps them however sparse it is (the
 //   steer does nothing). After GD8's first look its slots are still its 1 s, and GD8 fails as such: by its verdict
 //   it could not, since a probe kept at its slots reached one late, at a lower ρ (r313-r1's unlocked batch).
-// - `stops-early`: the probe stops sampling 3 s in (its slot set past the run), a probe that stops before its estimate
-//   is tight enough to judge the bound. GD8 must say it stopped (ticket 620: judged by its floors at the deadline, it
-//   was a no-verdict at floors of 81 ms).
+// - `stops-early`: the probe stops sampling at its first steer that finds it sparse (its slot set past the run), a
+//   probe that stops before its estimate is tight enough to judge the bound. GD8 must say it stopped (ticket 620:
+//   judged by its floors at the deadline, it was a no-verdict at floors of 81 ms). By order, not time: stopped 3 s in,
+//   as before ticket 621's follow-up, GD13's probe had its verdict at 2.7 s at ρ 0.65, and GD13 passed.
 // - `extend-never`: a crash test too sparse for a verdict never extends its span (`extendWhileSparse` returns at
 //   once). GD9's stand-in, sparse for 3 rounds, is extended none.
 // - `cap-ignored`: the extension has no cap, so one that never reaches a verdict runs on. GD9's stand-in runs past its
@@ -48,6 +49,8 @@
 // Ticket 621's, on the committer's slot (GD15, run alone):
 // - `slot-kept`: the committer keeps a slot's length from its start, as before, not its slot as it is now. An early
 //   reading of ρ near 1 sets a slot of about 13 s, and it keeps it (GD15: "commits in the last 10 s").
+// - `slot-restarted`: a slot cut short begun again from now, as ticket 621 first did, not ended: a slot whose commit
+//   had come gives a second at once, more than one a slot (GD15: "more than one a slot").
 // GD8, GD12, GD13 and GD14 share one body, so a mutant of GD8's steering fails all four.
 // Run after `npm run build`: node test/gates-derive-mutants.mjs [--check] [log dir].
 import { tmpdir } from "node:os"
@@ -85,14 +88,14 @@ const DERIVE = "dist/test/gates-derive.js"
 const SHORT = "if (!verdict && allowed < nNow)"
 const NONE = "assert.ok(verdict, "
 const QUIET = "if (performance.now() - firedAt > quietMax)"
-const RESLOT = "if (edge + w > now + cur)"
+const RESLOT = "const reslot = () => {"
 const PURE_ASK = 'db.exec("rollback"); return 0'
 const SPARSE_GATE = "d.sparse ? base + (st.commits + st.hops) * W_MAX :"
 const mutants = [
   { name: "densify-never", target: "gatesDerive", file: GATES, edits: [[FIRST, "const first = slot;"], [STEER, "const next = cur;"]],
     expect: "never went below its 1000 ms (" },
   { name: "stops-early", target: "gatesDerive", file: GATES,
-    edits: [[STEER, "const next = performance.now() - began > 3000 ? 1e9 : now().sparse ? Math.max(floor(), cur / 2) : Math.min(slot, cur * 2);"]],
+    edits: [[STEER, "const next = now().sparse ? 1e9 : Math.min(slot, cur * 2);"]],
     expect: "the probe stopped sampling" },
   { name: "extend-never", target: "gatesDerive9", file: GATES, edits: [[EXTEND, "while (false) {"]],
     expect: "was extended undefined round(s)" },
@@ -118,7 +121,8 @@ const mutants = [
   { name: "verdict-reread", target: "gatesDerive13", file: DERIVE, edits: [[SHORT, "if (gauge.sparse() && allowed < nNow)"], [NONE, "assert.ok(!gauge.sparse(), "]],
     expect: "no verdict" },
   { name: "quiet-ignored", target: "gatesDerive14", file: DERIVE, edits: [[QUIET, "if (false)"]], expect: "not as stopped" },
-  { name: "slot-kept", target: "gatesDerive15", file: GATES, edits: [[RESLOT, "if (false)"]], expect: "commits in the last 10 s" }
+  { name: "slot-kept", target: "gatesDerive15", file: GATES, edits: [[RESLOT, "const reslot = () => { return;"]], expect: "commits in the last 10 s" },
+  { name: "slot-restarted", target: "gatesDerive15", file: GATES, edits: [[RESLOT, "const reslot = () => { const now0 = performance.now(); if (edge + w > now0 + cur) { clearTimeout(timer); edge = now0; w = cur; next() } return;"]], expect: "more than one a slot" }
 ]
 const args = process.argv.slice(2)
 // (`--check`: each mutant's edits as a run applies them, the core's `checkEdits`, ticket 315)
@@ -151,6 +155,7 @@ const EXACT = {
   "margin-max": [GD12],
   "verdict-reread": [GD13],
   "quiet-ignored": [GD14],
-  "slot-kept": [GD15]
+  "slot-kept": [GD15],
+  "slot-restarted": [GD15]
 }
 process.exit(runBatch({ exact: EXACT, title: "cluster gates-derive", root, logDir, folders: ["dist", "test"], targets, mutants, timeout: 240_000 }))

@@ -1110,16 +1110,26 @@ was a no-verdict whenever its floors were high, and `stops-early` went
 uncaught at floors of 81 ms (ticket 620). GD14 runs GD8's body with the
 sampler stopped after its 10th firing and its own commits held 8 ms,
 floors about 80 ms, and asks that it be judged as stopped
-(`quiet-ignored` fails it).
+(`quiet-ignored` fails it). `stops-early` stops the probe at its first
+steer that finds it sparse, by order: stopped 3 s in instead, GD13's
+probe once had its verdict first, at 2.7 s, and GD13 passed (ticket
+621's follow-up).
 The committer keeps to its slot as it is now: a slot in progress that
-ends later than one begun now at the new slot is cut, and one begun
-then. Its slot is its own hold over its share over 1 − ρ, and ρ read
-near 1 from the first few samples set slots of 9 to 95 s; a slot kept
-for its whole length from its start gave GD11's committer 2 commits in
+ends later than its start plus the new slot, or now if that is later,
+is cut there, and the next begins then. Its slot is its own hold over
+its share over 1 − ρ, and ρ read near 1 from the first few samples
+set slots of 9 to 95 s; a slot kept for its whole length from its
+start gave GD11's committer 2 commits in
 20 s (ticket 621). GD15 holds the file for the probe's first 1.5 s,
 which sets the slot to about 13 s, and asks that over the last 10 s the
 committer began at least ⌊10 s / F⌋ − 1 commits at its longest slot
-then, F (`slot-kept` fails it).
+then, F (`slot-kept` fails it), and at most ⌈10 s / f⌉ + 1 at its
+shortest, f. The slots stay a partition of the time: a slot cut short
+is ended, and a commit not yet come in it is drawn again uniform over
+what is left of it. Begun again from now instead, as ticket 621 first
+did, a slot whose commit had come gave a second at once, 16 and 17
+commits in 10 s at slots of 1.4 s (`slot-restarted` fails it,
+decision 1427).
 GD11 is GD2's file with the probe's own
 commits held 60 ms each, by order, and 20 s of 25 ms slots: ρ is the
 held fraction, the other's and the probe's own (at least 0.02 of the

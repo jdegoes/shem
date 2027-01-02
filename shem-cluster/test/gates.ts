@@ -508,11 +508,25 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     const start = performance.now()
     // (at \`slot\` until the test has measured its hold and set its slot: at the sampler's first, 30 ms, its first
     // second of commits on GD8 held the lock a third of the time, and moved E 21%)
-    let cur = ${slot}, edge = start, w = ${slot}, timer
-    // (a slot in progress that ends later than one begun now at the new slot is cut, and one begun now, ticket 621: an
-    // early reading of ρ near 1, from a few samples, set slots of 9 to 95 s, and a slot kept for its whole length from
-    // its start gave GD11's committer 2 commits in 20 s. GD15)
-    const reslot = () => { const now = performance.now(); if (edge + w > now + cur) { clearTimeout(timer); edge = now; w = cur; next() } }
+    let cur = ${slot}, edge = start, w = ${slot}, served = start, timer
+    // (a slot's length follows the slot as it is now, ticket 621: an early reading of ρ near 1, from a few samples, set
+    // slots of 9 to 95 s, and a slot kept for its whole length from its start gave GD11's committer 2 commits in 20 s.
+    // The slots stay a partition of the time, one commit in each. \`edge\` is the start of the slot whose commit is due;
+    // \`served\`, of the one before it, whose commit has come. Before \`edge\`, the slot served ends at its start and
+    // the new slot, or now if that is later, and the slot due begins there. Within the slot due, it ends at its start
+    // and the new slot, or now, and its commit, not yet come, is drawn again uniform over what is left of it: given it
+    // had not come by now, a time uniform in the slot is uniform over the rest. Begun again from now instead, a slot
+    // whose commit had come gave a second at once: 16 and 17 commits in 10 s at slots of 1.4 s. GD15)
+    const reslot = () => {
+      const now = performance.now()
+      if (edge > now) {
+        const end = Math.max(now, served + cur)
+        if (end < edge || w > cur) { clearTimeout(timer); edge = Math.min(edge, end); w = cur; next() }
+      } else {
+        const end = Math.max(now, edge + cur)
+        if (end < edge + w) { clearTimeout(timer); w = end - edge; const due = now + Math.random() * (end - now); timer = setTimeout(() => begin(), Math.max(0, due - performance.now())) }
+      }
+    }
     process.stdin.on("data", (d) => { for (const l of String(d).split("\\n")) { const m = /^d ([0-9.]+)$/.exec(l); if (m) { cur = Number(m[1]); reslot() } } })
     // (one flight: asked for at once, and again every ${ASK_EVERY} ms until taken; the probe measures how long a commit
     // asked promptly waits, not its own pacing. In SQLite's busy handler it missed the gaps between the runners'
@@ -552,7 +566,7 @@ export const probe = (sqlite: string, slot = 200, early = 3, densify = true, syn
     const begin = () => {
       if (!inFlight) { flightW = w; once() }
       // (the next slot still ahead: slots passed while a commit stopped the loop have none)
-      edge += w; w = cur
+      served = edge; edge += w; w = cur
       while (edge + w <= performance.now()) { edge += w; w = cur }
       next()
     }

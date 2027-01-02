@@ -178,7 +178,10 @@ await check("GD2 on a file another process holds 40% of the time, the probe meas
 // share over 1 − ρ taken at least 0.05, is 20 holds over the share: 9 to 95 s, read 0.2 to 0.65 s in, in GD11's runs.
 // A slot kept for its whole length from its start then gave 2 commits in 20 s. A slot of the committer's holds one commit
 // begun in it, unless one is still in flight, so over the last 10 s, at its longest slot then, F, it began at least
-// ⌊10 s / F⌋ − 1: a slot cut by the window's each end, and one in flight)
+// ⌊10 s / F⌋ − 1: a slot cut by the window's each end, and one in flight. And at most ⌈10 s / f⌉ + 1, at its shortest
+// slot then, f: a slot cut short is ended, never begun again, so no slot holds two. Begun again from the moment its
+// slot fell, a slot whose commit had come gave a second at once: 16 and 17 in 10 s at slots of 1.4 s, ticket 621's
+// own runs. The slot read each 25 ms, as the steering sets it)
 await check("GD15 a committer whose slot was set long by an early reading keeps to its slot as it is now", Effect.gen(function* () {
   const dir = tempDir(join(tmpdir(), "shem-cluster-gates-derive-"))
   const file = join(dir, "early.db")
@@ -194,19 +197,20 @@ await check("GD15 a committer whose slot was set long by an early reading keeps 
   yield* Effect.callback<void>((resume) => { holder.stdout!.once("data", () => resume(Effect.void)) })
   const gauge = probe(file, 25, 3, false, "full", 60)
   const t0 = performance.now()
-  let early = 0, late = 0
+  let early = 0, late = 0, shortest = Infinity
   while (performance.now() - t0 < 20_000) {
-    yield* Effect.sleep("100 millis")
+    yield* Effect.sleep("25 millis")
     const f = gauge.flightSlot(), t = performance.now() - t0
     if (t < 2_000) early = Math.max(early, f)
-    if (t >= 10_000) late = Math.max(late, f)
+    if (t >= 10_000) { late = Math.max(late, f); shortest = Math.min(shortest, f) }
   }
   const from = performance.timeOrigin + t0 + 10_000
   const begun = gauge.flights().filter((x) => x.asked >= from).length
-  const least = Math.floor(10_000 / late) - 1
+  const least = Math.floor(10_000 / late) - 1, most = Math.ceil(10_000 / shortest) + 1
   setup(early > 2_000, `the early hold set the committer's slot to ${Math.round(early)} ms in its first 2 s, not past them`)
   assert.ok(begun >= least, `the committer began ${begun} commits in the last 10 s, where its slots, at most ${Math.round(late)} ms then, begin at least ${least}; its slot read ${Math.round(early)} ms early on`)
-  return `${begun} commits begun in the last 10 s, at least ${least} at its slots of at most ${Math.round(late)} ms then; its slot read ${Math.round(early)} ms early on`
+  assert.ok(begun <= most, `the committer began ${begun} commits in the last 10 s, where its slots, at least ${Math.round(shortest)} ms then, begin at most ${most}: more than one a slot`)
+  return `${begun} commits begun in the last 10 s, ${least} to ${most} at its slots of ${Math.round(shortest)} to ${Math.round(late)} ms then; its slot read ${Math.round(early)} ms early on`
 }).pipe(Effect.scoped))
 
 await check("GD11 on GD2's file with the probe's own commits held 60 ms each, as disk load holds them, the probe's ρ is the fraction of the time the lock was held, the probe's own holds with the other's, within 4 binomial σ", Effect.gen(function* () {
