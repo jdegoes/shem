@@ -216,8 +216,8 @@ Set by the coordinator before the work starts:
 - 2027-01-01: `src/shared/streams.ts` is the console's own dispatcher
   for now. Its move to Shem's one long-fetch policy, `longFetch`,
   probably imported from `shem/node` as ticket 563 now has Node
-  programs do, waits on main-18's Bun longFetch ticket landing (578
-  on its branch, a number main has since given to another ticket), which adds Bun's
+  programs do, waits on main-18's Bun longFetch ticket, 581, landing, which
+  adds Bun's
   `timeout: false` to it: `longFetch` hands Bun plain `fetch` today,
   which the Bun evidence here shows cut at 300 s.
 - 2027-01-01: rebased onto main be925897e (Shem core's CLI transport
@@ -229,3 +229,5 @@ Set by the coordinator before the work starts:
   was 578 only on main-18's branch (`agent-a19f/ticket-578`). On main,
   578 is "CLI-D4 parsed a component list cut at 1 MiB" (79c4cbadf). Its
   number on main is pending (decision 917).
+- 2027-01-02: the Bun longFetch ticket is 581, filed on main first at
+  e87d36a2f. Its fix lands after 563.

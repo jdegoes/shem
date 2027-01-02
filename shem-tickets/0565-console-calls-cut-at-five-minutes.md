@@ -85,8 +85,7 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   programs pass `longFetch` from `shem/node`. So the move this plan
   names probably imports from `shem/node`, not `shem/internal/fetch`;
   check that when 563 lands. The move waits on main-18's Bun longFetch
-  ticket (number pending on main), which adds Bun (`timeout: false`)
-  to `longFetch`.
+  ticket, 581, which adds Bun (`timeout: false`) to `longFetch`.
 - 2027-01-02: corrected. The entry above first named that ticket 577.
   That number is "cluster background reads off the loop" on main
   (5ccd9165d), and the Bun ticket has no number on main yet.
@@ -101,3 +100,6 @@ limit of Node's ends it. Requests with a bound of their own keep it.
   main-18's branch. On main, 578 is "CLI-D4 parsed a component list cut
   at 1 MiB" (79c4cbadf), so the Bun ticket's number on main is pending
   (decision 917). The 578 entries above name the branch's ticket.
+- 2027-01-02: the Bun longFetch ticket is 581, filed on main first at
+  e87d36a2f. Its fix lands after 563, and this ticket's move waits on
+  it.
