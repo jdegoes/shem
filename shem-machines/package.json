@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p .",
     "test": "node ../shem/test/steps.mjs test:steps",
-    "test:steps": "npm run build && node dist/test/scenarios.js"
+    "test:steps": "node ../shem/test/gen-try-gate.mjs test && npm run build && node dist/test/scenarios.js"
   },
   "dependencies": {
     "effect": "4.1.7",

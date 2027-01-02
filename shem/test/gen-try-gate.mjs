@@ -19,9 +19,22 @@ import { createRequire } from "node:module"
 import { join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-// (TypeScript's parser: the package's own, where it is run, else this one's)
+// (TypeScript's parser: the package's own, where it is run, else this one's. A package's own that has no compiler API
+// in JavaScript, TypeScript 7's native one (Machines'), is passed over for this one's, and the gate says so, one line,
+// naming both versions, ticket 640)
 const ts = (() => {
-  try { return createRequire(join(process.cwd(), "package.json"))("typescript") } catch { return createRequire(import.meta.url)("typescript") }
+  const load = (from) => {
+    try {
+      const t = createRequire(from)("typescript")
+      return { t, usable: typeof t?.createSourceFile === "function" && t.ScriptKind !== undefined, version: t?.version ?? "of no version" }
+    } catch { return undefined }
+  }
+  const own = load(join(process.cwd(), "package.json"))
+  if (own?.usable) return own.t
+  const core = load(fileURLToPath(import.meta.url))
+  if (core?.usable !== true) throw new Error("gen-try gate: no TypeScript with a compiler API in JavaScript, neither the package's nor core's")
+  if (own !== undefined) console.log(`# gen-try gate: this package's TypeScript ${own.version} has no compiler API in JavaScript; core's ${core.version} used`)
+  return core.t
 })()
 
 const JUSTIFIED = /\/\/\s*gen-try:\s*\S/

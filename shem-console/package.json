@@ -7,7 +7,7 @@
   "scripts": {
     "reinstall": "node ../shem/test/lock.mjs hold install --copies ../shem -- 'rm -rf \"${npm_config_local_prefix:?}/node_modules/shem\" && npm install --silent'",
     "typecheck": "tsc -p .",
-    "test": "node test/run.mjs",
+    "test": "node ../shem/test/gen-try-gate.mjs && node test/run.mjs",
     "properties": "node test/run.mjs --properties",
     "golem": "node test/golem/run.mjs"
   },

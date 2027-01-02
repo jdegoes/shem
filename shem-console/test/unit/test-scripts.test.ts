@@ -88,8 +88,8 @@ describe("the test scripts", () => {
     assert.throws(() => selectTiers(PROPERTIES, " , "), /name at least one tier/)
   })
 
-  it("npm test and npm run properties run the tier runner", () => {
-    assert.strictEqual(scripts.test, "node test/run.mjs")
+  it("npm test runs the gen-try gate, then the tier runner; npm run properties runs the tier runner (decision 1430)", () => {
+    assert.strictEqual(scripts.test, "node ../shem/test/gen-try-gate.mjs && node test/run.mjs")
     assert.strictEqual(scripts.properties, "node test/run.mjs --properties")
   })
 
