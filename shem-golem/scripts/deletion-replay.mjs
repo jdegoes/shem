@@ -204,6 +204,20 @@ const pendingAt = async (agent) => {
 }
 /** An agent's status, from Golem's REST API. */
 const statusOf = async (agent) => JSON.parse(await (await fetch(`${api}/v1/components/${mainComponent}/workers/${encodeURIComponent(agent)}`, { headers: { authorization: `Bearer ${token}` } })).text())
+/** Resumes an agent the check interrupted, unless Golem has started it again meanwhile: an invocation that reaches an
+ *  interrupted agent starts it (a waker's `~tick`, or a promise completed), and Golem then refuses a resume, the
+ *  agent "not suspended, interrupted, idle, or retrying" (ticket 524: DR-5's sender, held on its send, was started
+ *  by its waker's deliver 36 ms after the interrupt returned, and replaying when the resume came, 390 ms on). So a
+ *  refusal is taken only with the agent then seen running, or idle once more; any other state fails the check. */
+const resumeStopped = async (agent) => {
+  try { golem("agent", "resume", "-L", agent); return "resumed" } catch (e) {
+    const said = `${e.stderr ?? ""}${e.stdout ?? ""}${e.message}`
+    if (!/is not suspended, interrupted, idle, or retrying/.test(said)) throw e
+    const { status } = await statusOf(agent)
+    if (status === "Running" || status === "Idle") return `started again by Golem (${status})`
+    throw new Error(`${agent}: its resume refused, and its status then ${status}: ${said.slice(-300)}`)
+  }
+}
 /** A running call's handle, from its pooled worker's claim slot, which holds it while it runs (decision 598: a worker
  *  is reused, so its id names no call). */
 const handleOf = async (worker) => {
@@ -343,7 +357,7 @@ await check("DR-5 a send its agent's presence cache answered is replayed from a 
   // (a stream that connects only after the recovery still hears it: Golem replays an agent's recent events to each new
   // subscriber, `WorkerEventServiceDefault`'s history)
   golem("agent", "interrupt", "-L", agent)
-  golem("agent", "resume", "-L", agent)
+  await resumeStopped(agent)
   const heard = await answered
   assert.ok(heard.ok, `the pair: ${heard.text.slice(-400)}`)
   assert.match(heard.text, /"_tag":"Success","value":"ok 3 interrupted"/)
@@ -667,8 +681,7 @@ await check("DR-10 a worker stopped with a read of its call's inbox under way, t
     assert.notEqual(await heldAt(inbox, handle), null, "the call's slot is freed, its reader stopped")
     // (one stopped while it awaits a promise is started again by Golem at the promise's completion, so it may be
     // running already: it is resumed only if it is still stopped)
-    const before = (await statusOf(waiter)).status
-    if (["Interrupted", "Suspended", "Idle", "Retrying"].includes(before)) golem("agent", "resume", "-L", waiter)
+    const before = await resumeStopped(waiter)
     const resumed = Date.now()
     const heard = await Promise.race([answered, new Promise((r) => setTimeout(() => r({ status: 0, text: `no answer within ${READER_HEARS} ms of the resume` }), READER_HEARS))])
     if (heard.status !== 200) {
