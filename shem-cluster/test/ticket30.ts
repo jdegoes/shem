@@ -20,6 +20,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Exit, Fiber, Layer, Scope } from "effect"
+import { Sharding } from "effect/cluster"
+import { DatabaseSync } from "node:sqlite"
 import * as Ch from "effect/Channel"
 import { Actor } from "shem"
 import * as ShemCluster from "../src/shem-cluster.js"
@@ -55,6 +57,20 @@ const body = Effect.gen(function* () {
   const scope = yield* Scope.make()
   const hosted = yield* Layer.buildWithScope(ShemCluster.host({ actors: [fwd], functions: stream, sqlite, runner: { port: base } }) as never, scope)
   yield* shardsShared(sqlite, [0, 1, 2].map((i) => `localhost:${base + i}`), () => gauge.gate(90_000, K_SHARE))   // (the three runners share the shards)
+  // (the harness, ticket 310: the control needs r1 to host an actor whose end it refuses, so at least one call's actor
+  // is on a shard r1 holds, checked once the shards are shared, before any call; none is a harness error, named, never
+  // the control's pass or failure by the luck of routing)
+  const onR1 = yield* Effect.provide(Effect.gen(function* () {
+    const sh = yield* Sharding.Sharding
+    const db = new DatabaseSync(sqlite)
+    try {
+      db.exec("pragma busy_timeout = 5000")
+      const owner = new Map((db.prepare("select shard_id as s, address as a from cluster_locks").all() as Array<{ s: string; a: string }>).map((r) => [r.s, r.a]))
+      return Array.from({ length: CALLS }, (_, i) => i).filter((i) => owner.get(sh.getShardId(`arg:{"k":"e${i}"}` as never, "default").toString()) === `localhost:${base + 1}`)
+    } finally { db.close() }
+  }), hosted as never) as Effect.Effect<Array<number>>
+  assert.ok(onR1.length > 0, `the harness: none of the ${CALLS} calls' actors is on a shard r1 (localhost:${base + 1}) holds, so r1 can refuse no actor's end`)
+  console.log(`# ${onR1.length} of the ${CALLS} calls' actors are on r1's shards: ${onR1.map((i) => `e${i}`).join(", ")}`)
   const fibers: Array<Fiber.Fiber<void>> = []
   for (let i = 0; i < CALLS; i++) {
     const h: Heard = { what: `Fwd e${i}.relay`, elements: [] }

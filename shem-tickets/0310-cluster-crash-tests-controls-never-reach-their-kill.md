@@ -1,15 +1,15 @@
 ---
 id: 310
 title: "Cluster: the crash tests' controls never reach their kill point, so the run they test never happens"
-state: open
+state: closed
 kind: test
 area: [provider-cluster, tests]
 assignee: agent-ae3e45c1ff0b4a32a
 created: 2026-12-28
-updated: 2027-01-01
-decisions: [867, 1092]
-resolution: null
-closed_by: null
+updated: 2027-01-02
+decisions: [867, 1092, 1411]
+resolution: "fixed: ticket30 checks, before any call, that a call's actor is on a shard r1 holds, a harness error if none; the controls' waits are gates since ticket 443"
+closed_by: agent-ae3e45c1ff0b4a32a
 ---
 
 ## Problem
@@ -42,8 +42,12 @@ not hit, or hit after the control's wait) and fix the hook or the wait.
 
 ## Done when
 
-- No control fails in ticket30, ticket27-end, ticket31 or
-  audit4-end-kill across full runs.
+- ticket30's routing precondition is found, and its control forces it:
+  by a latch, or by a check that it holds before the test goes on,
+  failing as a harness error that names it. So the control cannot pass
+  or fail by the luck of routing (the coordinator, 2027-01-02; before,
+  "no control fails ... across full runs", a close by the failure not
+  showing).
 
 ## Log
 
@@ -99,3 +103,32 @@ not hit, or hit after the control's wait) and fix the hook or the wait.
   unchanged, its description says so). On 554's build `interrupt1,
   fault at 18` runs 3 of 3 alike: heard ok w9, w0, w2, w5, w10,
   refused w6 unique; rows taken, w0, w2, w4, w5, w10 and `final`.
+- 2027-01-02: group-crash's part landed on main (7962a1df3 to
+  2bdfce192, after ticket 554's 66c55496f). In that landing's Cluster
+  npm test no control of the four failed: ticket27 and ticket27-end
+  failed on liveness ("no verdict, probe too sparse", ticket 593's,
+  fixed by decision 1404); ticket30, ticket31 and audit4-end-kill
+  passed.
+- 2027-01-02: ticket30's precondition, found by reading the test and
+  measuring it. r1's hook (`T27_KILL_AFTER_REPLY`, `ticket27-runner.ts`)
+  refuses the `Complete` an actor it hosts sends to its caller's
+  `ShemCall`, so the kill point needs at least one of the 24 calls'
+  actors on a shard r1 holds. Once the runners share the shards, a probe
+  of the owners put 9 of the 24 on r1 in one run and 7 in the next: the
+  route held, but nothing made sure of it. Every kept control failure
+  (147, in the agents' logs to 12-31 15:22) is the form from before
+  ticket 443 ("still running": a fixed wait); in the newest kept one the
+  storage was saturated (ρ 1.00, E 54 s a commit) and r1's log shows
+  only that it listened, so no call reached it in the wait. None is kept
+  since 443 made the wait a gate (12-31 15:42). This log's earlier
+  reading of one as a routing miss was an inference the logs do not
+  bear out.
+- 2027-01-02: fixed (decision 1411). Once the shards are shared and
+  before any call, ticket30 counts the calls' actors on r1's shards and
+  prints them; none is a harness error naming it ("the harness: none of
+  the 24 calls' actors is on a shard r1 ... holds"). Through the runner,
+  ok, both its checks ("7 of the 24 calls' actors are on r1's
+  shards"). Fail-first: the built check pointed at an address that holds
+  no shard fails with the harness error. Evidence in `code/shem-cluster/evidence/ticket-310/`:
+  the probe, the check's run, the fail-first, and the pre-443 failure
+  under saturated storage.
