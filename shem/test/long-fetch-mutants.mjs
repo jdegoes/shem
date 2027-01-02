@@ -5,6 +5,8 @@
 // - limits-kept: the dispatcher keeps undici's 300 s header limit (fetch.js): LF1 finds a limit of its own.
 // - front-plain-fetch: `shem dev`'s front relays with plain `fetch` (dist/src/shem/cli/versions.js, ticket 564): LF3's
 //   late answer is cut there.
+// - cli-plain-fetch: the CLI sends its `--url` requests with plain `fetch` (dist/src/shem/cli/transport.js, ticket 562):
+//   LF5's `shem call --url` on a late answer fails.
 // Each runs on a private copy of the package (test/mutant-run.mjs): a control first, unmutated, and a mutant caught
 // only when its check fails in its own words (`expect`). Self-test: the relay's comment changed, which no LF check
 // reads, must be reported not caught.
@@ -17,22 +19,29 @@ import { runBatch } from "./mutant-run.mjs"
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const logDir = process.argv[2] ?? join(tmpdir(), `long-fetch-mutants-${process.pid}`)
 const test = "dist/test/long-fetch.js"
-const targets = { lf1: { test, check: "LF1", style: "seq" }, lf3: { test, check: "LF3", style: "seq" } }
+const targets = { lf1: { test, check: "LF1", style: "seq" }, lf3: { test, check: "LF3", style: "seq" }, lf5: { test, check: "LF5", style: "seq" } }
 const FETCH = "dist/src/shem/internal/fetch.js"
 const VERSIONS = "dist/src/shem/cli/versions.js"
 const mutants = [
   { name: "global-dispatcher", target: "lf1", file: FETCH, edits: [["return fetch(input, d === undefined ? init : { ...init, dispatcher: d });", "return fetch(input, init);"]], expect: "longFetch /late was cut: UND_ERR_HEADERS_TIMEOUT" },
   { name: "limits-kept", target: "lf1", file: FETCH, edits: [["export const LIMITS = { headersTimeout: 0, bodyTimeout: 0 };", "export const LIMITS = { headersTimeout: 300000, bodyTimeout: 0 };"]], expect: "longFetch's dispatcher has no limit of its own" },
   { name: "front-plain-fetch", target: "lf3", file: VERSIONS, edits: [["const response = await longFetch(`${v.url}", "const response = await fetch(`${v.url}"]], expect: "through the front, was cut" },
+  { name: "cli-plain-fetch", target: "lf5", file: "dist/src/shem/cli/transport.js", edits: [["try: (signal) => longFetch(`${base}${path}`", "try: (signal) => fetch(`${base}${path}`"]], expect: "shem call --url, answered 2500 ms late" },
   { name: "self-test-comment", target: "lf3", file: VERSIONS, edits: [["a relayed stream or slow answer lasts as long", "a relayed stream or a slow answer lasts as long"]], expect: "through the front, was cut", selfTest: true }
 ]
 // (each mutant's exact set of failing checks, as a locked run of this batch printed it: test/mutant-run.mjs, ticket 171)
 // (a `seq` file ends at its first failure: each set is the check that failed and every one after it)
+// (LF0 checks Node's fetch itself, no code of Shem's, so no mutant is its: it checks both ways, a short dispatcher
+// cutting and a limitless one not)
 const CHECKS = [
-  "LF1 with undici's limits shortened to 300 ms, plain fetch is cut on an answer 1200 ms late and a body silent 1200 ms; longFetch gets both whole",
+  "LF0 Node's own fetch, not the npm package's, honours an Agent of the npm undici as its dispatcher, both ways",
+  "LF1 with undici's limits shortened to 300 ms, plain fetch is cut on an answer 2500 ms late and a body silent 2500 ms; longFetch gets both whole",
   "LF2 longFetch ends when its caller aborts, and a server that closes the connection unanswered still fails it",
-  "LF3 through shem dev's front, with undici's limits shortened to 300 ms there, a call whose answer starts 1200 ms late is answered",
-  "LF4 through shem dev's front, ?events outlives 1200 ms of quiet"
+  "LF3 through shem dev's front, with undici's limits shortened to 300 ms there, a call whose answer starts 2500 ms late is answered",
+  "LF4 through shem dev's front, ?events outlives 2500 ms of quiet",
+  "LF5 with undici's limits shortened to 300 ms in the CLI, shem call --url on a call whose answer starts 2500 ms late prints its result",
+  "LF6 with undici's limits shortened to 300 ms in the CLI, shem events --url outlives 2500 ms of quiet and prints the next event",
+  "LF7 shem events --url whose server closes the connection while it waits is still reported lost"
 ]
-const EXACT = { "global-dispatcher": CHECKS, "limits-kept": CHECKS, "front-plain-fetch": CHECKS.slice(2) }
+const EXACT = { "global-dispatcher": CHECKS.slice(1), "limits-kept": CHECKS.slice(1), "front-plain-fetch": CHECKS.slice(3), "cli-plain-fetch": CHECKS.slice(5) }
 process.exit(runBatch({ exact: EXACT, title: "long-fetch", root, logDir, folders: ["dist", "test", "bin"], targets, mutants, timeout: 300_000 }))

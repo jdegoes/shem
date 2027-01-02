@@ -50,7 +50,7 @@
     "type-modes": {"oks": 6, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "type-permissions": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
     "harness-spend": {"oks": 4, "wall": 1, "cpu": 1, "kind": "cpu", "deadline": 204},
-    "long-fetch": {"oks": 4, "wall": 6, "cpu": 2, "kind": "timer", "deadline": 204},
+    "long-fetch": {"oks": 8, "wall": 20, "cpu": 2, "kind": "timer", "deadline": 204},
     "cli-try": {"oks": 16, "wall": 3, "cpu": 2.7, "kind": "cpu", "deadline": 204},
     "cli-init": {"oks": 8, "wall": 30, "cpu": 15, "kind": "timer", "deadline": 255},
     "cli-check": {"oks": 13, "wall": 4, "cpu": 4, "kind": "cpu", "deadline": 204},

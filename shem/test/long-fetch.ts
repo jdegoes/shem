@@ -6,6 +6,7 @@
 // through `longFetch` is not. A late answer comes at LATE ms and a quiet stream stays quiet for QUIET ms, each several
 // limits. Each check prints `ok - <name>`.
 //
+// - LF0 Node's own `fetch` honours an npm undici `Agent` as its dispatcher, as `longFetch` needs.
 // - LF1 the seam: with the global limits shortened, plain `fetch` is cut on a late answer (UND_ERR_HEADERS_TIMEOUT)
 //   and on a silent body (UND_ERR_BODY_TIMEOUT); `longFetch` gets both whole.
 // - LF2 `longFetch` still ends when its caller aborts, and a server that closes the connection is still a failure.
@@ -14,7 +15,7 @@
 import assert from "node:assert/strict"
 import { type ChildProcess } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { createServer, type Server } from "node:http"
+import { createServer, type Server, type ServerResponse } from "node:http"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { Agent, setGlobalDispatcher } from "undici"
@@ -23,7 +24,9 @@ import { runWithChildren, type Spawn } from "./children.js"
 import { tempDir } from "./temp.js"
 
 const ok = (name: string) => console.log(`ok - ${name}`)
-const LIMIT = 300, LATE = 1200, QUIET = 1200
+// (undici checks its limits on a coarse timer, about once a second, so a request over its limit is cut within about
+// 1 s: LATE and QUIET are well past that)
+const LIMIT = 300, LATE = 2500, QUIET = 2500
 const root = resolve(".")
 const bin = join(root, "bin", "shem.mjs")
 const seam = pathToFileURL(join(root, "test", "short-fetch-limits.mjs")).href
@@ -34,7 +37,8 @@ const codeOf = (e: unknown): string => String((e as { cause?: { code?: string } 
 const whole = (url: string) => longFetch(url).then((r) => r.text()).catch((e) => { throw new Error(`longFetch ${new URL(url).pathname} was cut: ${codeOf(e)}`) })
 
 // this process's own requests, as a test's: undici's global limits shortened (the seam, in-process)
-setGlobalDispatcher(new Agent({ headersTimeout: LIMIT, bodyTimeout: LIMIT }))
+const short = new Agent({ headersTimeout: LIMIT, bodyTimeout: LIMIT })
+setGlobalDispatcher(short)
 // (the test's own reads of `shem dev` go through a dispatcher of its own without limits: only the front is judged)
 const reader = new Agent({ headersTimeout: 0, bodyTimeout: 0 })
 const read = (url: string, init: RequestInit = {}) => fetch(url, { ...init, dispatcher: reader } as RequestInit)
@@ -49,6 +53,25 @@ const listen = async (): Promise<{ url: string; server: Server }> => {
   })
   await new Promise<void>((go) => server.listen(0, "127.0.0.1", go))
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, server }
+}
+
+/** LF0: `longFetch` gives Node's own global `fetch` (its bundled undici, not the npm package's `fetch`) an `Agent` of
+ *  the npm package, core's dependency. That fetch honours it: an npm `Agent` with short limits cuts a late answer
+ *  while the global dispatcher has none, and one with none gets it while the global one has short limits. */
+const honoured = async () => {
+  const { url, server } = await listen()
+  try {
+    const npm = await import("undici")
+    assert.notEqual(fetch, npm.fetch, "the global fetch is Node's own, not the npm package's")
+    setGlobalDispatcher(reader)
+    try {
+      await assert.rejects(fetch(`${url}/late`, { dispatcher: new Agent({ headersTimeout: LIMIT, bodyTimeout: LIMIT }) } as RequestInit),
+        (e) => codeOf(e) === "UND_ERR_HEADERS_TIMEOUT", "Node's fetch with a short npm Agent as its dispatcher was not cut: it used its own")
+    } finally { setGlobalDispatcher(short) }
+    assert.equal(await (await read(`${url}/late`)).text(), "late", "Node's fetch with an npm Agent of no limits, under short global ones")
+  } finally { server.close() }
+  console.log(`# Node's own fetch is undici ${process.versions.undici}; the npm package's is ${(JSON.parse(readFileSync(join(root, "node_modules", "undici", "package.json"), "utf8")) as { version: string }).version}`)
+  ok("LF0 Node's own fetch, not the npm package's, honours an Agent of the npm undici as its dispatcher, both ways")
 }
 
 const seamAndLongFetch = async () => {
@@ -89,11 +112,16 @@ export default Cli.app([Slow, Tick], Layer.mergeAll(slow, ShemProvider.host(tick
 `
 const tickKey = encodeURIComponent(`arg:${JSON.stringify({ n: 41 })}`)
 interface Dev { readonly child: ChildProcess; readonly url: string; readonly err: () => string }
-const devIn = async (spawn: Spawn): Promise<Dev> => {
+/** The app's package folder, written. */
+const appPackage = () => {
   const pkg = join(dir, "app")
   mkdirSync(pkg, { recursive: true })
   writeFileSync(join(pkg, "app.mjs"), appModule)
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ type: "module", shem: { app: "app.mjs" } }))
+  return pkg
+}
+const devIn = async (spawn: Spawn): Promise<Dev> => {
+  const pkg = appPackage()
   const ports = join(dir, "ports.json")
   const child = spawn(process.execPath, [bin, "dev", "--port", "0", "--ports-file", ports, "--json"], {
     cwd: pkg, env: { PATH: process.env.PATH ?? "", NODE_OPTIONS: `--import ${seam}`, SHEM_TEST_FETCH_LIMIT_MS: String(LIMIT) }
@@ -117,17 +145,14 @@ const throughTheFront = async (spawn: Spawn) => {
   assert.deepEqual([late.status, await late.text()], [200, "2"], `a call answered ${LATE} ms late, through the front (dev's stderr: ${dev.err().slice(-400)})`)
   ok(`LF3 through shem dev's front, with undici's limits shortened to ${LIMIT} ms there, a call whose answer starts ${LATE} ms late is answered`)
 
-  // (an idle `?events` sends nothing, its headers included, until its first event: its answer starts late, and then its
-  // body is silent, each past the front's shortened limits. Quiet for QUIET ms, no call made; then one call, whose
-  // delivery the stream must still carry)
-  const answer = read(`${dev.url}/?events`)
-  answer.catch(() => undefined)
+  // (`shem serve` answers `?events` at once, its headers and no body, then is silent until an event: quiet for QUIET ms
+  // from then, no call made, then one call, whose delivery the stream must still carry)
+  const events = await read(`${dev.url}/?events`)
+  assert.equal(events.status, 200, `?events through the front: ${events.status} (dev's stderr: ${dev.err().slice(-400)})`)
+  const lines = events.body!.pipeThrough(new TextDecoderStream()).getReader()
   await sleep(QUIET)
   const next = await read(`${dev.url}/tick/${tickKey}/next`, { method: "POST" })
   assert.deepEqual([next.status, await next.text()], [200, "42"], "the call after the quiet")
-  const events = await answer
-  assert.equal(events.status, 200, `?events through the front, after a quiet ${QUIET} ms: ${events.status} (dev's stderr: ${dev.err().slice(-400)})`)
-  const lines = events.body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ""
   while (!text.includes(`"actor":"tick"`)) {
     const got = await lines.read().catch((e) => { throw new Error(`?events through the front ended after a quiet ${QUIET} ms: ${codeOf(e)} (after ${JSON.stringify(text.slice(-200))}; dev's stderr: ${dev.err().slice(-400)})`) })
@@ -138,7 +163,73 @@ const throughTheFront = async (spawn: Spawn) => {
   ok(`LF4 through shem dev's front, ?events outlives ${QUIET} ms of quiet (undici's limits ${LIMIT} ms there): the next call's delivery arrives on it`)
 }
 
+// ---------------------------------------------------------------- the CLI's --url requests (ticket 562)
+/** `shem serve` of the app, on its own (undici's limits are the CLI's to hit, not the server's). */
+const serveIn = async (spawn: Spawn): Promise<Dev> => {
+  const pkg = appPackage()
+  const ports = join(dir, "serve-ports.json")
+  const child = spawn(process.execPath, [bin, "serve", "--port", "0", "--ports-file", ports, "--app", join(pkg, "app.mjs")], { cwd: pkg, env: { PATH: process.env.PATH ?? "" } })
+  let err = ""
+  child.stderr!.on("data", (b) => { err += b })
+  let exited = false
+  child.on("close", () => { exited = true })
+  for (;;) { try { const { url } = JSON.parse(readFileSync(ports, "utf8")) as { url: string }; if (url) return { child, url, err: () => err } } catch {} if (exited) throw new Error(`serve ended: ${err}`); await sleep(25) }
+}
+/** bin/shem.mjs with undici's limits shortened to LIMIT ms in it (the seam), to its end. */
+const shemRun = (spawn: Spawn, args: ReadonlyArray<string>) => new Promise<{ code: number; out: string; err: string }>((done) => {
+  const child = spawn(process.execPath, [bin, ...args], { cwd: dir, env: { PATH: process.env.PATH ?? "", NODE_OPTIONS: `--import ${seam}`, SHEM_TEST_FETCH_LIMIT_MS: String(LIMIT) } })
+  let out = "", err = ""
+  child.stdout!.on("data", (b) => { out += b })
+  child.stderr!.on("data", (b) => { err += b })
+  child.stdin!.end()
+  child.on("close", (code) => done({ code: code ?? -1, out, err }))
+})
+
+const theCli = async (spawn: Spawn) => {
+  const serve = await serveIn(spawn)
+  const late = await shemRun(spawn, ["call", "fn/slow", JSON.stringify({ n: 1 }), "--url", serve.url])
+  assert.deepEqual([late.code, late.out.trim()], [0, "2"], `shem call --url, answered ${LATE} ms late (stderr ${JSON.stringify(late.err.slice(-300))})`)
+  ok(`LF5 with undici's limits shortened to ${LIMIT} ms in the CLI, shem call --url on a call whose answer starts ${LATE} ms late prints its result`)
+
+  serve.child.kill("SIGTERM")
+
+  // (`?events` as a quiet application serves it: its headers at once, then nothing until an event. The server is the
+  // test's, so the quiet spell starts when the CLI's request has arrived, whatever its start-up took)
+  let arrived: (r: ServerResponse) => void = () => undefined
+  const events = createServer((q, r) => {
+    if (!q.url!.includes("events")) { r.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "no route" })); return }
+    r.writeHead(200, { "content-type": "application/x-ndjson" })
+    r.flushHeaders()
+    arrived(r)
+  })
+  await new Promise<void>((go) => events.listen(0, "127.0.0.1", go))
+  const at = `http://127.0.0.1:${(events.address() as { port: number }).port}`
+  const next = () => new Promise<ServerResponse>((go) => { arrived = go })
+  try {
+    const opened = next()
+    const got = shemRun(spawn, ["events", "--limit", "1", "--url", at])
+    const r = await opened
+    await sleep(QUIET)
+    r.write(`${JSON.stringify({ at: new Date().toISOString(), actor: "tick", key: "", wire: "invoke", method: "next" })}\n`)
+    const done = await got
+    assert.equal(done.code, 0, `shem events --url after a quiet ${QUIET} ms: exit ${done.code} (stderr ${JSON.stringify(done.err.slice(-300))})`)
+    assert.match(done.out, /"actor":"tick"/, "the event after the quiet")
+    ok(`LF6 with undici's limits shortened to ${LIMIT} ms in the CLI, shem events --url outlives ${QUIET} ms of quiet and prints the next event`)
+
+    // (a server that closes the connection: still lost, exit 3)
+    const again = next()
+    const lost = shemRun(spawn, ["events", "--url", at])
+    ;(await again).socket!.destroy()
+    const gone = await lost
+    assert.equal(gone.code, 3, `shem events --url, its connection closed: exit ${gone.code} (stderr ${JSON.stringify(gone.err.slice(-300))})`)
+    assert.match(gone.err, /was lost/, "reported lost")
+    ok("LF7 shem events --url whose server closes the connection while it waits is still reported lost (exit 3)")
+  } finally { events.closeAllConnections(); events.close() }
+}
+
 runWithChildren(async (spawn) => {
+  await honoured()
   await seamAndLongFetch()
   await throughTheFront(spawn)
+  await theCli(spawn)
 })

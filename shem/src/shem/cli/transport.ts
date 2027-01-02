@@ -5,6 +5,7 @@ import type { ActorDefinitionBase } from "../internal/actor.js"
 import { ShemProvider, SYSTEM } from "../internal/launch.js"
 import * as Http from "../Http.js"
 import { fresh } from "../Idempotency.js"
+import { longFetch } from "../internal/fetch.js"
 import { reattaching } from "../internal/reattach.js"
 import { type App, appKey } from "./app.js"
 import { type Located, locatedApplicationOf, nearestPackage, NO_MODULE } from "./module.js"
@@ -207,7 +208,8 @@ export const sent = (where: Where, path: string,
   const { base, headers } = yield* outgoing(where, bytes)
   for (const [h, v] of Object.entries(init.headers)) headers.set(h, v)
   return yield* Effect.tryPromise({
-    try: (signal) => fetch(`${base}${path}`, { method: init.method ?? "POST", headers, signal: init.signal === undefined ? signal : AbortSignal.any([signal, init.signal]),
+    // (with no time limit of Node's: a stream or a slow answer lasts as long as the command's own bounds, ticket 562)
+    try: (signal) => longFetch(`${base}${path}`, { method: init.method ?? "POST", headers, signal: init.signal === undefined ? signal : AbortSignal.any([signal, init.signal]),
       ...(init.body === undefined ? {} : { body: bytes }) }),
     catch: (e) => e
   }).pipe(Effect.mapError((e): Unanswered => {

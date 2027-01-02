@@ -3039,7 +3039,11 @@ shem skill --path                              # the skill for coding agents' fo
   (repeatable; a name twice sends both values) sends a header, with
   `User-Agent: shem/<version>`; a signature over the body comes from
   `Cli.app(definitions, layer, { headers })`, `Http.provider`'s
-  `headers` (`Http.signHmacSha256`), sent first.
+  `headers` (`Http.signHmacSha256`), sent first. A `--url` command
+  waits as long as its own bounds say (`--for`, `--limit`, the call's
+  end, Ctrl-C). A slow answer or a quiet `shem events` is not cut at
+  Node `fetch`'s 300 s (ticket 562, `longFetch`), and a connection the
+  server closes is still lost (exit 3).
 - **Named targets.** `--target <name>` (default `$SHEM_TARGET`; no
   default target otherwise) on every command takes a deployment's
   `url`, `headers` and `app` from `shem.json`'s `"targets"`, or from
