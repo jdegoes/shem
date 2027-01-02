@@ -1,6 +1,6 @@
 ---
 id: 527
-title: "Cluster: the event loop stalls for up to half a second under disk load, not from the writer's statements"
+title: "Cluster: the event loop stalls for up to half a second under disk load, in the store's main-thread read"
 state: open
 kind: bug
 area: [cluster]
@@ -51,3 +51,56 @@ The call is named with its profile, and fixed or filed with its owner.
   "the write of no shard was refused 6166 ms after the lock was taken,
   not at the lease (6000 ms)", 166 ms late, as a stalled loop makes a
   timer late. This ticket's profile is to say.
+- 2027-01-01: measured, under Cluster's lock, in ticket 113's loaded
+  setup: 50 calls made one after another, then 50 at once, beside 4
+  and 8 processes making synced commits. Each run had a CPU profile
+  (1 ms samples) with every loop stall over 50 ms marked by time
+  (`/Users/john/.tmp/t127/m527/`: `m527b.mjs`, `prof527.mjs`,
+  `stalls-*.txt`). The second set of runs (4c, 8c, 8d) also timed each
+  statement on the store's read connection (`reads`) over 5 ms.
+  - Outside startup, where module loading took 352 to 622 ms, the runs
+    had 11 stalls over 50 ms. In 9 of them the stall is one statement:
+    the store's point read, `select snapshot from shem_actors where id
+    = ?`, on `reads`, on the main thread. Its time covers the stall
+    within 1.4 to 4.2 ms: 461.4 ms of a 463.5 ms stall, 210.9 of 212.8,
+    143.7, 133.1, 113.3, 58.5, 56.6, 55.5 and 54.3.
+  - It is reached through `load` and `overlaid` from the runtime's
+    reads: lease renewals and watches (dist lines 610 and 677), call
+    records (1356 and 1359), and a load at 1406.
+  - Two more stalls are the writing connection's own synchronous
+    statements, inside a transaction (ticket 526's domain). One was an
+    `UPDATE "cluster_messages"` in a grouped transaction, 165.5 ms of
+    a 181.7 ms stall (4 loaders, calls at once). The other was a
+    `prepare` and a file read, 140.5 ms in all (8 loaders, calls one
+    after another).
+  - Largest loop delays, calls one after another: 44, 465.8 and 118
+    ms (4c, 8c, 8d). Calls at once: 183.8, 67.1 and 20.8 ms. p99 was
+    7.1 to 10.1 ms. The first four runs (4a, 4b, 8a, 8b, before
+    reads were timed) had maximums of 50.2 to 211.3 ms; their
+    profiles showed the same `load`, `overlaid`, `get` stacks.
+  - Inference, not measured: the read waits on the disk, not on a
+    lock. It is a read-only WAL connection. Its stalls hold 1 to 5
+    samples for up to 463 ms, so the main thread was blocked in a
+    system call, not running. Under the loaders' fsyncs, a page not in
+    the cache takes that long to read.
+- 2027-01-01: written up under ticket 156 (core's synchronous store
+  reads on the main thread), by the coordinator's direction. This
+  ticket measures 156's named exception: the read 156 says "still
+  blocks the event loop" on a slow page read is the one read here.
+  Ticket 156 is parked by decision 779.
+  - 779's parked work changes every store read, on every provider, to
+    an Effect (156). Ticket 526 is "every statement async" on Cluster's
+    writing connection. Both change a contract or every call.
+  - Moving this one read off the loop touches one provider and one
+    statement, and no contract. `SystemStore.load` stays synchronous,
+    so the read must be answered without the disk. One shape (a
+    proposal, not built) is a copy of the committed snapshots of the
+    actors this process hosts. It would be filled as each write
+    commits, beside the overlay of the writes not yet committed, and
+    dropped when the shard is lost. A load then reads the disk only
+    for an actor the process has not yet loaded.
+  - That shape leaves the writing connection's on-loop statements (2
+    of the 11 stalls) to 526, and the reads 156 lists other than
+    `load` as they are.
+  - Not built: the measurement was the task. Whether to build it is
+    the coordinator's or John's call.

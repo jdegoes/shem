@@ -67,3 +67,10 @@ its writes do now (decision 434).
 
 - 2026-12-25: split from ticket 113 by the coordinator. It comes next
   after 113.
+- 2027-01-01: ticket 527 measured this ticket's named exception on
+  Cluster under disk load. Outside startup, 9 of 11 event-loop stalls
+  over 50 ms, up to 463.5 ms, were the store's point read, `select
+  snapshot from shem_actors where id = ?`, on the main thread's read
+  connection, reached from `load`. The numbers, and a one-read
+  alternative to this ticket that leaves the contract as it is, are in
+  ticket 527.
