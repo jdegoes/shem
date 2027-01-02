@@ -1,0 +1,35 @@
+profile 3503669792665..3503725736544 us, 39206 samples; marks sequential@3503676377875, at once@3503713503167, end@3503725646253
+
+stall 335.6 ms (warm) 3503669836596..3503670172242: 268 samples
+  77  compileSourceTextModule node:internal/modules/esm/utils:337 < moduleStrategy node:internal/modules/esm/translators:81 < #translate node:internal/modules/esm/loader:445 < afterLoad node:internal/modules/esm/loader:508 < loadAndTranslate node:internal/modules/esm/loader:506 < #getOrCreateModuleJobAfterResolve node:internal/modules/esm/loader:530
+  10  openSync node:fs:555 < readFileSync node:fs:429 < getSourceSync node:internal/modules/esm/load:32 < defaultLoadSync node:internal/modules/esm/load:132 < #loadAndMaybeBlockOnLoaderThread node:internal/modules/esm/loader:775 < #loadSync node:internal/modules/esm/loader:791
+  10  finalizeResolution node:internal/modules/esm/resolve:225 < moduleResolve node:internal/modules/esm/resolve:827 < defaultResolve node:internal/modules/esm/resolve:943 < #cachedDefaultResolve node:internal/modules/esm/loader:692 < #resolveAndMaybeBlockOnLoaderThread node:internal/modules/esm/loader:713 < resolveSync node:internal/modules/esm/loader:733
+  10  get node:internal/modules/package_json_reader:79 < getPackageScopeConfig node:internal/modules/package_json_reader:192 < getFileProtocolModuleFormat node:internal/modules/esm/get_format:164 < defaultGetFormatWithoutErrors node:internal/modules/esm/get_format:244 < defaultResolve node:internal/modules/esm/resolve:943 < #cachedDefaultResolve node:internal/modules/esm/loader:692
+  7  getPackageScopeConfig node:internal/modules/package_json_reader:192 < getFileProtocolModuleFormat node:internal/modules/esm/get_format:164 < defaultGetFormatWithoutErrors node:internal/modules/esm/get_format:244 < defaultResolve node:internal/modules/esm/resolve:943 < #cachedDefaultResolve node:internal/modules/esm/loader:692 < #resolveAndMaybeBlockOnLoaderThread node:internal/modules/esm/loader:713
+  5  (garbage collector)
+
+stall 178.3 ms (at once) 3503713683523..3503713861865: 126 samples
+  123  sync dist/src/shem-cluster.js:4335 < all dist/src/shem-cluster.js:4385 < all dist/src/shem-cluster.js:4621 < once dist/src/shem-cluster.js:5465 < grouped dist/src/shem-cluster.js:5605 < (anon) dist/src/shem-cluster.js:5685
+  1  (idle)
+  1  receiveMessageOnPort node:internal/worker/io:342 < sync dist/src/shem-cluster.js:4335 < exec dist/src/shem-cluster.js:4377 < exec dist/src/shem-cluster.js:4606 < (anon) dist/src/shem-cluster.js:5685 < makePrimitive dist/internal/effect.js:744
+  1  addUnsafe dist/Context.js:404 < (anon) dist/Context.js:396 < (anon) dist/Function.js:90 < (anon) dist/internal/effect.js:1320 < makePrimitive dist/internal/core.js:394 < runLoop dist/internal/effect.js:463
+  statements ending in it: 175.7 UPDATE "cluster_messages"
+            SE
+
+stall 94.2 ms (sequential) 3503701801390..3503701895595: 3 samples
+  1  (program)
+  1  (anon) dist/src/shem-cluster.js:6779 < overlaid dist/src/shem-cluster.js:5063 < load dist/src/shem-cluster.js:6779 < (anon) dist/src/shem-cluster.js:1329 < makePrimitive dist/internal/effect.js:732 < runLoop dist/internal/effect.js:463
+  1  make dist/cluster/ShardId.js:76 < (anon) dist/src/shem-cluster.js:2687 < makePrimitive dist/internal/effect.js:744 < runLoop dist/internal/effect.js:463 < evaluate dist/internal/effect.js:407 < runInAsyncScope node:async_hooks:219
+
+stall 85.0 ms (sequential) 3503710986062..3503711071045: 1 samples
+  1  (anon) dist/src/shem-cluster.js:6779 < overlaid dist/src/shem-cluster.js:5063 < load dist/src/shem-cluster.js:6779 < (anon) dist/src/shem-cluster.js:1329 < makePrimitive dist/internal/effect.js:732 < runLoop dist/internal/effect.js:463
+
+stall 73.9 ms (sequential) 3503679517027..3503679590917: 5 samples
+  3  (anon) dist/src/shem-cluster.js:6779 < overlaid dist/src/shem-cluster.js:5063 < load dist/src/shem-cluster.js:6779 < (anon) dist/src/shem-cluster.js:1329 < makePrimitive dist/internal/effect.js:732 < runLoop dist/internal/effect.js:463
+  1  (idle)
+  1  make dist/cluster/ShardId.js:76 < (anon) dist/src/shem-cluster.js:2687 < makePrimitive dist/internal/effect.js:744 < runLoop dist/internal/effect.js:463 < evaluate dist/internal/effect.js:407 < runInAsyncScope node:async_hooks:219
+
+stall 72.0 ms (sequential) 3503699729177..3503699801155: 3 samples
+  1  (idle)
+  1  evaluate dist/internal/effect.js:407 < (anon) dist/internal/effect.js:842 < (anon) dist/src/shem-cluster.js:495 < listOnTimeout node:internal/timers:546 < processTimers node:internal/timers:526
+  1  (anon) dist/src/shem-cluster.js:6779 < overlaid dist/src/shem-cluster.js:5063 < load dist/src/shem-cluster.js:6779 < (anon) dist/src/shem-cluster.js:1329 < makePrimitive dist/internal/effect.js:732 < runLoop dist/internal/effect.js:463
