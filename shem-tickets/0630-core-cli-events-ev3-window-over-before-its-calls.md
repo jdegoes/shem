@@ -1,15 +1,15 @@
 ---
 id: 630
 title: "core: cli-events EV3 heard no line in main's full suite, its followers' 12 s window over before the calls were made"
-state: open
+state: closed
 kind: bug
 area: [core, cli, tests]
-assignee: unassigned
+assignee: agent-459
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
-resolution: null
-closed_by: null
+resolution: "fixed (the check): EV3's followers end by their count of lines, not a 12 s window"
+closed_by: agent-459
 ---
 
 ## Problem
@@ -42,6 +42,37 @@ failure's output) and `suite-core-test.log.gz` (the suite's log).
   followers once the calls' ends are heard (or the calls are over),
   with a fail-first under a slowed CLI start and a mutant.
 
+## Found (2027-01-02)
+
+Shown by order, in a scratch copy of the build. With 13 s planted
+before EV3's three calls (as a loaded machine's call processes start
+late), the old EV3 failed as main's verdict did: both followers' 12 s
+windows ended first, and the type's follower printed no lines. The
+same delay in the new EV3 passed. The window was the cause: a wall
+bound on the time three CLI processes take to start and call.
+
+## Fix
+
+EV3 (`test/cli-events.ts`) ends its followers by their count of lines,
+not by a window: `counter --limit 4` and `counter <key> --limit 2`. The
+calls go in order, a ticker's, then counter 0's, then counter 1's, so a
+follower that let a line of another type or actor through prints it
+within its count, and the check sees it.
+
+Mutants of the command's filter, each in a scratch copy of the package
+(`fail-first.txt`), each fail EV3 alone, right after EV2 passes:
+
+- the actor not sent when no key is given: the type's follower printed
+  the ticker's lines;
+- the key not sent: the actor's follower printed counter 0's lines;
+- the actor never sent: the server refused the key without its actor.
+
+Unmutated, the copy passes all 12. Through the runner, `cli-events`
+passed 12 of 12.
+
 ## Log
 
 - 2027-01-02: filed by agent-459, from main's full core verdict.
+- 2027-01-02: fixed and closed by agent-459. The cause, shown by a
+  planted delay: the 12 s window ran out before the calls. EV3's
+  followers now end by their count of lines.

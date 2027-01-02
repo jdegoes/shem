@@ -144,15 +144,18 @@ const main = async (spawn: Spawn) => {
   }
   ok("EV2 a streaming call prints its element lines between its invoke and end, in order")
   // ---------------------------------------------------------------- EV3 an actor type, one actor
+  // (each follower ends by its count of lines, not after a window (ticket 630: on a loaded machine, a 12 s window ran
+  // out before the three calls' processes had made their calls): the calls go in order, a ticker's, counter 0's, then
+  // counter 1's, so a follower that let a line of another type or actor through prints it within its count)
   {
-    const type = await following(["counter", "--url", url, "--for", "12s"])
-    const one = await following(["counter", c1, "--url", url, "--for", "12s"])
+    const type = await following(["counter", "--url", url, "--limit", "4"])
+    const one = await following(["counter", c1, "--url", url, "--limit", "2"])
     expect(await shem(["call", "ticker", "null", "count", "to:=1", "--url", url]), { code: 0 }, "a ticker")
     expect(await shem(["call", "counter", c0, "next", "--url", url]), { code: 0 }, "counter 0")
     expect(await shem(["call", "counter", c1, "next", "--url", url]), { code: 0 }, "counter 1")
     const byType = await type.ended, byOne = await one.ended
-    expect(byType, { code: 0 }, "events counter --for 3s")
-    expect(byOne, { code: 0 }, "events counter <key> --for 3s")
+    expect(byType, { code: 0 }, "events counter --limit 4")
+    expect(byOne, { code: 0 }, "events counter <key> --limit 2")
     const t = byType.out.map((l) => JSON.parse(l) as Line), o = byOne.out.map((l) => JSON.parse(l) as Line)
     assert.deepEqual(t.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":0}', "invoke"], ["counter", 'arg:{"start":0}', "end"], ["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]])
     assert.deepEqual(o.map((l) => [l.actor, l.key, l.wire]), [["counter", 'arg:{"start":1}', "invoke"], ["counter", 'arg:{"start":1}', "end"]])

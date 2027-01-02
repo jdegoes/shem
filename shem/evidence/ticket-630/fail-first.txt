@@ -1,0 +1,208 @@
+==== old EV3, calls 13 s late (old-late.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+CALLS 1798885777938
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
++ []
+- [
+-   [
+-     'counter',
+-     'arg:{"start":0}',
+-     'invoke'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":0}',
+-     'end'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'invoke'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'end'
+-   ]
+- ]
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ []
+- [
+-   [
+-     'counter',
+-     'arg:{"start":0}',
+-     'invoke'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":0}',
+-     'end'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'invoke'
+-   ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'end'
+-   ]
+- ]
+
+    at main (file:///Users/john/.tmp/agent-459/wt-630/code/shem/dist/test/cli-events-old-late.js:163:16)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+old-late exit 1
+==== new EV3, calls 13 s late (new-late.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+CALLS 1798885777960
+ok - EV3 <actor> prints only that type's lines, <actor> <key> only that actor's
+ok - EV4 --limit 2 exits 0 after two lines; --for 1s exits 0 after a second with whatever came; | head -1 exits without an error (exit 0 under pipefail)
+ok - EV5 Ctrl-C exits 130; the server going away mid-stream (killed, or stopped) exits 3 with a shem: line on stderr
+ok - EV7 in process on memory the command exits 5 naming shem serve (Unsupported on stderr); on SQLite a timer due in the store fires while it runs and its wires are printed
+ok - EV8 GET /?events is 403 (inspection is not enabled) without a verifier, 401 when it refuses, 200 NDJSON (no-store) when it accepts, with what is delivered after the request and nothing before; 404 an unknown actor, 400 a bad key, a key without its actor and fn; the command exits 4 on 403 and 401
+ok - EV9 a router's 501 (unsupported events, instead naming --wrangler or --golem) or a Shem 405 exits 5, its body and a shem: line naming what to use on stderr
+new-late exit 0
+==== new, unmutated copy (mut-control.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+ok - EV3 <actor> prints only that type's lines, <actor> <key> only that actor's
+ok - EV4 --limit 2 exits 0 after two lines; --for 1s exits 0 after a second with whatever came; | head -1 exits without an error (exit 0 under pipefail)
+ok - EV5 Ctrl-C exits 130; the server going away mid-stream (killed, or stopped) exits 3 with a shem: line on stderr
+ok - EV7 in process on memory the command exits 5 naming shem serve (Unsupported on stderr); on SQLite a timer due in the store fires while it runs and its wires are printed
+ok - EV8 GET /?events is 403 (inspection is not enabled) without a verifier, 401 when it refuses, 200 NDJSON (no-store) when it accepts, with what is delivered after the request and nothing before; 404 an unknown actor, 400 a bad key, a key without its actor and fn; the command exits 4 on 403 and 401
+ok - EV9 a router's 501 (unsupported events, instead naming --wrangler or --golem) or a Shem 405 exits 5, its body and a shem: line naming what to use on stderr
+exit 0
+==== new, mutant actor-unsent (mut-actor-unsent.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+AssertionError: events counter <key> --limit 2: exit 2 (stdout [], stderr ["{\"error\":\"key needs its actor: give actor too\"}"])
+
+2 !== 0
+
+AssertionError [ERR_ASSERTION]: events counter <key> --limit 2: exit 2 (stdout [], stderr ["{\"error\":\"key needs its actor: give actor too\"}"])
+
+2 !== 0
+
+    at expect (file:///Users/john/.tmp/agent-459/t630/mut/dist/test/cli-events.js:31:12)
+    at main (file:///Users/john/.tmp/agent-459/t630/mut/dist/test/cli-events.js:164:9)
+exit 1
+==== new, mutant key-unsent (mut-key-unsent.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'invoke'
+    ],
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'end'
+    ]
+  ]
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'invoke'
+    ],
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'end'
+    ]
+  ]
+
+    at main (file:///Users/john/.tmp/agent-459/t630/mut/dist/test/cli-events.js:167:16)
+exit 1
+==== new, mutant type-unsent (mut-type-unsent.out)
+ok - EV2 a streaming call prints its element lines between its invoke and end, in order
+AssertionError: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    [
++     'ticker',
++     'arg:',
+-     'counter',
+-     'arg:{"start":0}',
+      'invoke'
+    ],
+    [
++     'ticker',
++     'arg:',
++     'element'
++   ],
++   [
++     'ticker',
++     'arg:',
+-     'counter',
+-     'arg:{"start":0}',
+      'end'
+    ],
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'invoke'
+    ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'end'
+-   ]
+  ]
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    [
++     'ticker',
++     'arg:',
+-     'counter',
+-     'arg:{"start":0}',
+      'invoke'
+    ],
+    [
++     'ticker',
++     'arg:',
++     'element'
++   ],
++   [
++     'ticker',
++     'arg:',
+-     'counter',
+-     'arg:{"start":0}',
+      'end'
+    ],
+    [
+      'counter',
++     'arg:{"start":0}',
+-     'arg:{"start":1}',
+      'invoke'
+    ],
+-   [
+-     'counter',
+-     'arg:{"start":1}',
+-     'end'
+-   ]
+  ]
+
+    at main (file:///Users/john/.tmp/agent-459/t630/mut/dist/test/cli-events.js:166:16)
+exit 1
