@@ -1,15 +1,15 @@
 ---
 id: 639
 title: "Console: events.test.ts's resume case puts a finally around a yield*, and the gen-try gate fails on main"
-state: open
+state: closed
 kind: test
 area: [console, tests]
 assignee: null
 created: 2027-01-02
 updated: 2027-01-02
 decisions: []
-resolution: null
-closed_by: null
+resolution: "fixed: the retry's reset is an Effect.ensuring around the wait, not a finally"
+closed_by: agent-ae3e45c1ff0b4a32a
 ---
 
 ## Problem
@@ -52,3 +52,20 @@ failed. 624 does not touch the file, and plain main fails the same way.
 - 2027-01-02: filed by agent-ae3e45c1ff0b4a32a, from ticket 624's
   landing rows, with the gate rerun on plain main (dbc60cdf4) to show
   it is main's.
+- 2027-01-02: fixed. The dropped-stream case's wait runs in its own
+  `Effect.gen`, piped through `Effect.ensuring`, which puts
+  `NodeEventSource.retryMs` back to 100 however the wait ends, a
+  failure or an interruption too. The gate passes ("ok (src, test)").
+- 2027-01-02: why no landing caught it. The site is not 486's: the
+  `try`/`finally` came with 8d68fc4a8 (ticket 221, 2026-12-31), found
+  by `git log -S`, and 486 (fe6fd3727) only edited lines inside it. The
+  gate did not run at either landing, because the Console's `npm test`
+  (`node test/run.mjs`) has no gen-try step. Core's, Cluster's and
+  Cloudflare's `test:steps` start with it, and Golem's `test.sh` runs
+  it. 221 landed before decision 1083 (2027-01-01 06:24) made the gate
+  a row of every test-file change. 486 landed 50 minutes after 1083,
+  and its ticket and evidence record no gen-try row. That it was
+  skipped there is inference from that record. The rule says to run the
+  gate "in the form that package's npm test runs it", and the Console's
+  runs none, so the rule gave 486 nothing to copy. The missing step is
+  its own ticket (640).

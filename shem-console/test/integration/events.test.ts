@@ -111,8 +111,10 @@ describe("Events over shem dev with the sample shop, through the backend", () =>
       const play = yield* overIo(HtmlPlay.make(WebConsole, { start: [Screen.Events()], width: 160, height: 80, connection: b.info }))
       yield* until(play, add, () => rowsOf(play).length > 0, "the first wires")
       const before = NodeEventSource.connections.length
+      // (the quick retry put back however the wait ends, a failure or an interruption too: `Effect.ensuring`, not a
+      // `finally`, which a failed `yield*` skips, ticket 639)
       NodeEventSource.retryMs = 1500
-      try {
+      yield* Effect.gen(function*() {
         dropAll()
         // (made while it is down: the backend's feed keeps them for its reader's return)
         for (let i = 0; i < 3; i++) yield* Effect.promise(add)
@@ -125,7 +127,7 @@ describe("Events over shem dev with the sample shop, through the backend", () =>
           `invokes drawn: ${invokes()}, expected at least ${had + 3} (${had} before the drop, 3 made while down), ${rowsOf(play).length} rows drawn`
         ].join("; ")
         yield* until(play, async () => {}, () => back() && invokes() >= had + 3, "the calls made while down", 30, why)
-      } finally { NodeEventSource.retryMs = 100 }
+      }).pipe(Effect.ensuring(Effect.sync(() => { NodeEventSource.retryMs = 100 })))
       const back = NodeEventSource.connections.slice(before)
       assert.isTrue(back.some((c) => c.lastEventId !== null), "it came back with Last-Event-ID")
       const seen = rowsOf(play).map((r) => `${r.wire} ${r.handle} ${r.actor}`)
