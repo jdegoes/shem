@@ -130,3 +130,9 @@ crashed, or has no line for the check, the mutant has no verdict
   `code/shem-golem/test.sh` too, so Golem's setup part ran again
   there, 711 ok and 0 not ok, with core's mutant-check (75 ok, 0 not
   ok, the same lines as before).
+- 2027-01-02: a slip at the landing, recorded on the coordinator's
+  direction. After pushing ee41ab638 to main, agent-a19f force-pushed
+  (with lease) its branch `agent-a19f/ticket-625` to the landed commit.
+  The rule is never to force-push any branch, one's own included, with
+  lease or without. A landed commit needs no branch moved: the old
+  branch is left as it was, or the work is pushed under a new name.
