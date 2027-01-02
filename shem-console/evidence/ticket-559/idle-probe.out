@@ -1,0 +1,2 @@
+cli shem events --url: exit 3  after 301.6 s: shem: the connection to http://127.0.0.1:61544 was lost: Body Timeout Error
+fetch awaited answer: TypeError: fetch failed cause UND_ERR_HEADERS_TIMEOUT after 301.3 s
