@@ -1,6 +1,6 @@
 ---
 id: 572
-title: "Console tests: reach.walk loads a fresh probe page for every key, and times out on Intel Firefox"
+title: "Console tests: the walks load fresh probe pages for every key, and time out on Intel (reach, actors-list)"
 state: open
 kind: bug
 area: [console, web, tests, ci]
@@ -50,8 +50,9 @@ bound is asserted, as 549's fail-first does for the dialog.
 
 ## Done when
 
-- Measured first, on main with 549's cost commit: reach.walk's probe
-  pages per case, on Chromium and Firefox, in the Log.
+- Measured first, on main with 549's cost commit: the probe pages per
+  case of reach.walk and actors-list.walk, on Chromium, Firefox and
+  WebKit, in the Log.
 - If they are still about one per key, a fail-first asserts a bound on
   probe pages for a walk that moves between screens without writing
   (for example, at most one per distinct load key). It fails on main,
@@ -68,3 +69,15 @@ bound is asserted, as 549's fail-first does for the dialog.
   53210128615. Main's 549 Log entry said this timeout was the per-key
   cost that 549's commit bounds. That was a guess, and 549's author
   noted it isn't measured. This ticket owns it now.
+- 2027-01-02: a second walk with the same cost, added by the console
+  lead. CI run 53220675998 (Shem 3fc11ec, main 5aac9cf7c, before 549's
+  cache at cdcbc0e88), macos-15-intel properties-webkit: actors-list
+  walk's "filter, sort, mark, save a view, open it from the sidebar,
+  copy its link" timed out at its 240 s bound. It took 129.7 s in run
+  53197505276 and 91.2 s in run 53210128615 on the same runner. Its
+  trace (the `walks-properties-webkit-macos-15-intel` artifact, in the
+  case's folder) covers 239.4 s: 18 keys (1.5 s), 68 `newPage`
+  (74.3 s), 67 `goto` (50.2 s) and 210 `evaluateExpression` (66.9 s).
+  That's about four probe pages per key, at roughly 1.8 s each on
+  that runner. So this ticket covers every walk's probe pages, not
+  only reach.walk's, and its measurement step counts both walks.
