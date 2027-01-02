@@ -116,3 +116,11 @@ A real hang still fails, at most 8 times later.
     60 s with the chip reading "connected" (800px's error line, and
     760px's screenshot and repaired trace). That is ticket 575's
     defect, as on Ubuntu and macOS, and not this ticket's.
+- 2027-01-02: after 572, on 939f686 (run 53253993271, job
+  164921514605), the three Intel Firefox failures this ticket took
+  from fde4edd passed: reach.walk in 68 s, dialog-reason.walk in
+  131 s, and deploys.walk with its planted case. The tier ran 2167 s
+  where it had run 5239 s. This ticket stays open: one green run is
+  not a margin, and the Done-when item on test limits still holds.
+  It is worth less now, though. Whoever takes it should first read
+  the Intel times over a few runs after 572.

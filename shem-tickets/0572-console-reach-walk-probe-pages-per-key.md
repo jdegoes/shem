@@ -199,3 +199,12 @@ dead.
   was counted as one skipped file. Then `--properties --changed
   origin/main`, exit 0: Firefox and WebKit 145 each, integration
   (full), web timing and Cluster.
+- 2027-01-02: CI, Intel Firefox, before and after 572. Before, on
+  fde4edd (run 53240096095, job 164878095548): the web on Firefox
+  tier failed after 5239 s. dialog-reason.walk took 279 s and timed
+  out at 240 s, and reach.walk took 147 s and failed at 120 s.
+  After, on 939f686 (run 53253993271, job 164921514605): the tier ran
+  2167 s. dialog-frame.walk took 114 s (4 cases), dialog-reason.walk
+  131 s, and reach.walk 68 s, all passing. The tier's only failures
+  were the two "lost (garbled)" header cases, which are ticket 575's.
+  The job was red for 575 alone, not for time.

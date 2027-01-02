@@ -132,3 +132,9 @@ adds at start is found and named, not absorbed into a wider budget.
   the 2 500 ms budget. Phases: first byte median 1871, header 2228,
   first row 2234 ms. The job was red later, in integration (ticket
   597), not in this tier.
+- 2027-01-02: Intel median 3 of 3: run 53253993271 (jdegoes/shem
+  939f686), properties-rest on macos-15-intel (job 164921514654),
+  green. `[timing] tui start: spawn to the list's first frame 1913,
+  2413, 2117, 1978, 1970 ms (median 1978)`, under the 2 500 ms budget.
+  Phases: first byte median 1683, header 1974, first row 1978 ms. The
+  three Intel medians are 1858, 2234 and 1978 ms.
