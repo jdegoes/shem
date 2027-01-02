@@ -268,6 +268,14 @@ A real hang still fails, at most 8 times later.
     tui timing, integration (full) 220, golem actor detail, web on
     Cluster 3.
 
+- 2027-01-02: the scan's 253 on main were bypasses, and the fix moved
+  every one of them to `scaled`. None remain, and there is no
+  allowlist: the check asserts the list of bypasses is empty, so any
+  new unscaled timeout fails it. It skips only two kinds of line, as
+  neither is a test's wait for the browser: the lines of functions
+  that run in the page, where `scaled` does not exist, and timers in
+  an in-page script's string. The timing tests' budgets are measured
+  limits, not waits, and are left unscaled by design (decision 1297).
   Still open: the next CI run prints each browser job's factor and
   its Ubuntu x64 medians, and a follow-up commit sets the reference
   from those.
