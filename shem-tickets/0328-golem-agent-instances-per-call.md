@@ -1,15 +1,15 @@
 ---
 id: 328
 title: "Golem: how many agent instances, and how much memory, one Shem call costs"
-state: open
+state: closed
 kind: feature
 area: [provider-golem]
 assignee: agent-a823b6689371f217e
 created: 2026-12-30
 updated: 2027-01-01
-decisions: []
-resolution: null
-closed_by: null
+decisions: [1291]
+resolution: decided
+closed_by: agent-a823
 ---
 
 ## Problem
@@ -163,6 +163,94 @@ Open, for step 3:
 - Whether wakers could be shared across actors, or records. At about
   95 MiB each, they are half of a new actor's cost.
 
+## Plan step 3: the waker, and the decision (2027-01-01)
+
+### Which waker a new counter makes
+
+Read from `src/shem-golem.ts` and the run's server log:
+
+- Every waker in the log is keyed by a SHA-256 hash, the form of an
+  actor's own waker (`wake`: the actor, its key and the waker's
+  index). None is keyed `rc:`, a record's deadline waker.
+- An actor answering a call through a router watches its readers
+  (Invariant Q, "the writer watches"). `armWatch` arms the watch's
+  look as one of the actor's own timers, `ROUTER_SWEEP` (500 ms)
+  ahead. An actor's first timer makes its first waker, kept for good
+  (G32: a scheduled arrival never meets a deletion).
+- So each actor agent ever called through a router has a waker of its
+  own. The `existing` kind made none because its counter's waker was
+  made in the warm-up.
+
+### The actor-owned waker against a shared queued waker
+
+The alternative weighed: a fixed pool of wakers, each serving many
+actors. A pool waker keeps a queue of deadlines, sleeps until the
+earliest, and re-arms on each fire or insert.
+
+- **Memory.** The pool costs its P wakers once, about 95 MiB each
+  (step 2). It saves about 95 MiB for each actor beyond the first P,
+  and more for an actor with several wakers. Ticket 327's
+  `inbox-pool` check made 128 new actors, so about 12 GiB saved
+  there. The queue's own state is small.
+- **How a deadline reaches its actor.** As now: on its deadline the
+  waker triggers the actor's `deliver` with a `~tick`, and the actor
+  fires what is due from its own timers. Nothing changes on the
+  actor's side.
+- **An insert while it sleeps.** This decides it. Golem runs one
+  invocation of an agent at a time: a waker's `wake` sleeps inside its
+  invocation, and the code keeps a record's deadline in a waker, not
+  the record, because "readers' looks would queue behind a sleep
+  there". An insert is an invocation too, so a pool waker asleep until
+  a later deadline takes a sooner insert only when that sleep ends.
+  That is the hold the queue was meant to remove. The ways round it
+  each give up what the waker exists for:
+  - Sleeping in slices of S ms, returning between them so inserts run:
+    a sooner deadline waits up to S more, and each pool waker with a
+    deadline pending invokes itself every S, each slice an oplog entry.
+    It is exact only as S goes to 0, where its cost grows without
+    bound.
+  - Waking by Golem's schedule instead of a sleep: Golem's scheduler
+    looks for due invocations every 2 s, and ran a 100 ms timer up to
+    4.1 s late. That lateness is why the waker exists.
+  - Cutting the sleep with a Golem promise that the insert completes:
+    each fire replaces the promise, and the inserting actor can learn
+    the new one only by invoking the waker, which is asleep. Two
+    inserts race for one promise, and the loser cannot retry. Whether
+    Golem's replay records which of a sleep and a promise won the race
+    was not checked.
+- **Crash and replay.** Today's waker is stateless (a snapshot of
+  nothing). A deploy's move relies on the actor arming again from its
+  own state once its wake-up is refused. A pool waker's queue is
+  durable state for many actors. Its manual-update snapshot (decision
+  669) must carry the queue. A queue lost or misread loses many
+  actors' wake-ups at once, unless each actor keeps its own backup
+  schedule as now. An actor schedules each wake-up into its own waker
+  as well, which a deploy ending the sleep does not lose. Into a pool
+  waker, those backups queue behind its sleep too.
+- **Decision 670's deploy gate.** A fire waits at `whileGated` while
+  the gate is shut, then sends on the waker's code. A pool waker held
+  at the gate holds every queued actor's wake-up, as each actor's own
+  waker does now. The gate itself needs no change, but one held
+  invocation then stands for many actors.
+
+### Decided
+
+Decision 1291, provisional: the actor-owned waker stays. On Golem a
+pool waker asleep cannot take a sooner insert, so a shared queue is
+not exact. Every way round it buys back the scheduler's lateness
+(seconds), a slice's lateness and steady self-invocations, or a
+promise race with no retry. It is not the better design here, so it
+gets no ticket.
+
+What one call costs stays as measured and documented: a call to an
+existing actor costs its router, about 2.6 MiB. A new actor costs its
+agent and its waker, about 195 MiB while Golem keeps them live.
+
+Step 2 did not settle whether Golem keeps an idle instance's memory
+or releases it under its own limit: each kind's peak was its end,
+10 s settled. That decides what the 95 MiB waker really costs, and it
+is ticket 571.
+
 ## Rank
 
 After the open fault tickets. This is design, not a fault, and is not
@@ -178,3 +266,8 @@ worked until those are done.
 - 2027-01-01: step 2 done (agent a823): RSS per kind, above. Step 3 is
   next: find which waker a new counter makes, then decide and log it
   before changing anything.
+- 2027-01-01: step 3 done and closed (agent a823): the waker is the
+  actor's own, armed by its router watch. A shared queued waker was
+  weighed against it, at the coordinator's request, and is not exact
+  on Golem: decision 1291, no change; ticket 571 measures whether Golem
+  releases an idle instance's memory.
