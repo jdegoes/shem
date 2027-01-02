@@ -66,6 +66,12 @@ A real hang still fails, at most 8 times later.
 - A `walk.ts` or config timeout that bypasses the function fails a
   unit check, for example one that scans the browser tests for numeric
   timeouts outside it.
+- A test's own limit covers the bounds of the steps it takes before
+  the step it tests. The planted never-returning-wait case in
+  `deploys.walk.ts` has a 60 s limit, but its opening `goto`
+  (`STEP_MS`, 30 s) and `quiet` (`WAIT_MS`, 60 s) may take up to 90 s
+  before the planted 2 s step. A unit check asserts this for the
+  planted cases.
 - Local runs print a factor of 1.
 - The web tier passes through the runner (`--changed origin/main`),
   plus `--tiers unit` (decision 1208). Then the next CI run prints the
@@ -79,3 +85,34 @@ A real hang still fails, at most 8 times later.
   coordinator's reading, not measured for this ticket. The lead added
   that per-test timeouts must be scaled too, that the benchmark uses a
   median, and the job's own limit.
+- 2027-01-02: the console lead read the artifact of fde4edd's Intel
+  Firefox job (run 53240096095, job 164878095548,
+  `walks-properties-firefox-macos-15-intel`), the last run before 572.
+  Each failure's trace, `failed.png` and step line were read, and
+  only steady, slow progress is counted here. Of its 5 failures, 3
+  belong to this ticket and 2 to ticket 575:
+  - `reach.walk.ts`, "Actors, then an actor by Enter, back by Escape,
+    Events and one type's actors by the palette": the test's 120 s
+    limit. The trace has 879 actions over 114 s, none over 3 s
+    (median 13 ms). That is steady and slow, so it belongs here.
+  - `dialog-reason.walk.ts`, "local, production, a 501 and
+    Interrupt": the 240 s limit. The trace is the case's own (the
+    `prod` connection), one of its walks: 180 actions over 78.5 s,
+    none over 3.5 s, with no gap over 3 s. It is the same pattern as
+    549's dialog-frame (179 s, then 240 s), so it belongs here. The
+    rename ENOENT beside it is ticket 588, fixed by 572 after this
+    commit.
+  - `deploys.walk.ts`, "planted: a wait that never returns fails at
+    its step": the 60 s limit. The repaired trace (truncated, likely
+    by ticket 588's shared trace path; unverified) shows a steady
+    opening (128 actions over 56 s, none over 3 s). The planted 2 s
+    step had started at 56 s, and the limit ended it first. The
+    console did not hide a hang: the page was drawn ("updated just
+    now"). The cause is the test's limit, which is below its own
+    opening steps' bounds, so this ticket gains the Done-when item on
+    test limits.
+  - `header-status.walk.ts`, "at 800px, lost (garbled)" and "at
+    760px, lost (garbled)": each stuck on one step, the chip wait, for
+    60 s with the chip reading "connected" (800px's error line, and
+    760px's screenshot and repaired trace). That is ticket 575's
+    defect, as on Ubuntu and macOS, and not this ticket's.
